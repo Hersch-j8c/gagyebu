@@ -1,7 +1,7 @@
 /* 우리집 가계부 — 화면과 동작 */
 (function () {
   'use strict';
-  const APP_VERSION = '1.0.0'; // scripts/bump-version.js 로 변경
+  const APP_VERSION = '1.0.1'; // scripts/bump-version.js 로 변경
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const uid = StoreUtil.uid;
@@ -207,14 +207,14 @@
     let balMap = {};
     if (acc) {
       list = list.filter(t => t.accountId === acc.id);
-      const asc = list.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      const asc = StoreUtil.sortTxns(list, S.data.txns);
       let run = +acc.openingBalance || 0; asc.forEach(t => { run += +t.amount || 0; balMap[t.id] = round2(run); });
     }
     if (ui.regMonth !== 'all') list = list.filter(t => t.date.startsWith(ui.regMonth));
     const q = ui.regSearch.trim().toLowerCase();
     if (q) list = list.filter(t => [t.payee, t.memo, catPath(t.categoryId), acctName(t.accountId), String(t.amount)].join(' ').toLowerCase().includes(q));
-    list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (balMap[b.id] !== undefined ? 0 : 0)));
-    if (acc) list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    // 최신이 위. 같은 날짜 안에서도 나중 거래가 위에 와야 잔액이 아래에서 위로 이어진다.
+    list = StoreUtil.sortTxns(list, S.data.txns, true);
     const ie = incomeExpense(list);
     const shown = list.slice(0, ui.regLimit);
     const bal = acc ? balances()[acc.id] : null;

@@ -117,6 +117,16 @@
     return out;
   }
 
+  // 거래를 날짜순으로 정렬. 같은 날짜 안에서는 입력(저장)된 순서를 따른다.
+  // desc=true면 통째로 뒤집어 최신이 위로 오게 한다(같은 날짜도 나중 거래가 위).
+  function sortTxns(list, all, desc) {
+    const pos = new Map();
+    (all || list).forEach((t, i) => pos.set(t.id, i));
+    const p = t => (pos.has(t.id) ? pos.get(t.id) : Infinity);
+    const out = list.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : p(a) - p(b)));
+    return desc ? out.reverse() : out;
+  }
+
   global.Store = Store;
-  global.StoreUtil = { uid, merge, emptyData, normalize, COLLECTIONS, idbGet, idbSet };
+  global.StoreUtil = { uid, merge, emptyData, normalize, sortTxns, COLLECTIONS, idbGet, idbSet };
 })(typeof window !== 'undefined' ? window : globalThis);

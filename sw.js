@@ -1,5 +1,5 @@
 /* 오프라인 실행용 서비스 워커: 앱 파일은 캐시, 드롭박스 통신은 항상 네트워크 */
-const CACHE = 'gagyebu-v1.0.0';
+const CACHE = 'gagyebu-v1.0.1';
 const FILES = ['./', 'index.html', 'styles.css', 'store.js', 'qif.js', 'sync.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

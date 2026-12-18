@@ -39,4 +39,22 @@ test('병합은 순서와 무관하게 같은 결과', () => {
   assert.strictEqual(key(merge(a, b)), key(merge(b, a)));
 });
 
+console.log('거래 정렬');
+
+test('같은 날짜는 입력 순서대로, 최신순 보기에서는 나중 거래가 위', () => {
+  const { sortTxns } = globalThis.StoreUtil;
+  const all = [
+    { id: 'a', date: '2024-01-02', amount: 100 },
+    { id: 'b', date: '2024-01-01', amount: 50 },
+    { id: 'c', date: '2024-01-02', amount: -30 },
+    { id: 'd', date: '2024-01-02', amount: 7 },
+  ];
+  assert.deepStrictEqual(sortTxns(all, all).map(t => t.id), ['b', 'a', 'c', 'd']);
+  assert.deepStrictEqual(sortTxns(all, all, true).map(t => t.id), ['d', 'c', 'a', 'b']);
+  // 걸러낸 목록(월·검색)도 전체 기준 순서를 유지
+  const part = [all[3], all[0]];
+  assert.deepStrictEqual(sortTxns(part, all, true).map(t => t.id), ['d', 'a']);
+  assert.strictEqual(all[0].id, 'a'); // 원본은 건드리지 않음
+});
+
 console.log(`\n${pass}개 통과${process.exitCode ? ' · 실패 있음' : ''}`);
