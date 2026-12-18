@@ -28,10 +28,11 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
 
 | 파일 | 역할 |
 |---|---|
-| `index.html` | 껍데기. 스크립트 순서: `store.js` → `qif.js` → `sync.js` → `app.js` |
+| `index.html` | 껍데기. 스크립트 순서: `store.js` → `lock.js` → `qif.js` → `sync.js` → `app.js` |
 | `app.js` | 화면 전체. 해시 라우터(`#/home`, `#/accounts`, `#/register/<계좌id>`, `#/reports`, `#/budget`, `#/schedules`, `#/settings`), `data-action` 클릭 위임, 모달 |
 | `store.js` | IndexedDB 저장, `upsert`/`remove`(삭제 표시), `merge`(레코드 단위 병합) |
 | `sync.js` | 드롭박스 OAuth(PKCE, 서버 없음), `/ledger.json` 다운로드 → 병합 → 업로드(`rev` 충돌 시 재시도), 월별 `/backup/` |
+| `lock.js` | 앱 잠금(화면 잠금). 비밀번호 해시(PBKDF2)를 `localStorage`의 `gagyebu.lock`에만 저장한다. 기기별 설정이라 `Store.data`와 드롭박스에는 넣지 않는다. 데이터 암호화는 아니다 |
 | `qif.js` | QIF 파싱, 가져오기 계획(`buildImport`), 이체 짝맞춤 |
 | `styles.css` | 760px 이하는 모바일 레이아웃(하단 탭, 아래에서 올라오는 모달). 다크 모드 지원 |
 | `sw.js` | 서비스 워커. 네트워크 우선, 실패 시 캐시 |

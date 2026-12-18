@@ -30,7 +30,19 @@
 </div>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card" id="modalCard"></div></div>
 <div id="toast" class="toast hidden"></div>
+<div id="lock" class="lock hidden" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+  <form id="lockForm" class="lock-card" autocomplete="off">
+    <img src="icons/icon-192.png" alt="">
+    <h2 id="lockTitle">우리집 가계부</h2>
+    <p class="muted small">비밀번호를 입력하세요</p>
+    <input type="password" id="lockPw" autocomplete="off" aria-label="비밀번호" placeholder="비밀번호">
+    <button class="btn primary" id="lockBtn">열기</button>
+    <p id="lockMsg" class="neg small" role="alert"></p>
+    <button type="button" class="linkbtn small" id="lockForgot">비밀번호를 잊었어요</button>
+  </form>
+</div>
 <script src="store.js"></script>
+<script src="lock.js"></script>
 <script src="qif.js"></script>
 <script src="sync.js"></script>
 <script src="app.js"></script>

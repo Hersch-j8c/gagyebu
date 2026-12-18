@@ -1,7 +1,7 @@
 /* 우리집 가계부 — 화면과 동작 */
 (function () {
   'use strict';
-  const APP_VERSION = '1.0.1'; // scripts/bump-version.js 로 변경
+  const APP_VERSION = '1.1.0'; // scripts/bump-version.js 로 변경
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const uid = StoreUtil.uid;
@@ -418,6 +418,7 @@
           <li>같은 탭의 <b>App key</b>를 아래에 붙여넣고 연결합니다. (휴대폰에서도 같은 App key로 한 번 연결)</li></ol>
         <div class="row gap"><input id="appKey" placeholder="App key" value="${esc(Sync.cfg.appKey || '')}"><button class="btn primary" data-action="dbxConnect">드롭박스 연결</button></div>`}
     </section>
+    ${lockCard()}
     <section class="card"><div class="card-h"><h2>SplashMoney 가져오기 (QIF)</h2></div>
       <p class="small">SplashMoney Desktop에서 <b>File → Export → QIF</b>로 계좌별 파일을 만든 뒤, <b>모든 파일을 한 번에</b> 선택하세요. 계좌 간 이체가 자동으로 짝지어지고, 이미 있는 거래는 건너뜁니다.</p>
       <div class="row gap"><input type="file" id="qifFiles" accept=".qif,.QIF,text/plain" multiple></div>
@@ -439,7 +440,18 @@
   afterRender.settings = () => {
     const f = $('#qifFiles'); if (f) f.onchange = () => previewImport([...f.files]);
     const r = $('#restoreFile'); if (r) r.onchange = () => restoreBackup(r.files[0]);
+    const li = $('#lockIdle'); if (li) li.onchange = () => { Lock.setIdleMin(li.value); toast('자동 잠금 시간을 바꿨습니다'); };
   };
+  function lockCard() {
+    if (!Lock.supported()) return `<section class="card"><div class="card-h"><h2>앱 잠금</h2><span class="tag gray">사용 불가</span></div><p class="muted small">이 브라우저에서는 앱 잠금을 쓸 수 없습니다.</p></section>`;
+    const on = Lock.enabled(), idle = Lock.idleMin();
+    return `<section class="card"><div class="card-h"><h2>앱 잠금 <span class="muted small">(이 기기만)</span></h2><span class="tag ${on ? '' : 'gray'}">${on ? '켜짐' : '꺼짐'}</span></div>
+      <p class="small">앱을 열 때 비밀번호를 묻습니다. 이 기기에만 적용되고, 다른 기기는 각자 따로 켭니다.</p>
+      ${on ? `<p class="row gap small"><label for="lockIdle">자동 잠금</label><select id="lockIdle">${Lock.IDLE_CHOICES.map(m => `<option value="${m}" ${m === idle ? 'selected' : ''}>${m ? `${m}분 동안 쓰지 않으면` : '앱을 열 때만'}</option>`).join('')}</select></p>
+        <div class="row gap wrap"><button class="btn primary" data-action="lockNow">지금 잠그기</button><button class="btn" data-action="lockSetup">비밀번호 변경</button><button class="btn" data-action="lockOff">잠금 끄기</button></div>`
+      : `<div class="row gap"><button class="btn primary" data-action="lockSetup">비밀번호 설정</button></div>`}
+      <p class="muted small">화면을 가리는 기능이며, 저장된 데이터를 암호화하지는 않습니다. 비밀번호를 잊으면 이 기기의 데이터를 지우고 드롭박스에서 다시 받아야 합니다.</p></section>`;
+  }
 
   // QIF 가져오기 미리보기 → 확정
   let pendingImport = null;
@@ -794,6 +806,7 @@
   });
   $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
   document.addEventListener('keydown', e => {
+    if (locked) return;
     if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeModal();
     if (e.key === 'n' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && $('#modal').classList.contains('hidden')) { e.preventDefault(); editTxn(); }
   });
@@ -809,8 +822,104 @@
   Sync.onStatus(renderSync);
   S.onChange(dirty => { if (dirty) Sync.schedule(); renderSync(); });
 
+  // ---------- 앱 잠금 ----------
+  // 화면을 가리고 뒤쪽을 조작할 수 없게(inert) 한다. 비밀번호가 맞으면 풀린다.
+  let locked = false, unlockWaiters = [], lastActive = Date.now(), lockTick = null;
+  function lockNow() {
+    if (!Lock.enabled()) return Promise.resolve();
+    const p = new Promise(res => unlockWaiters.push(res));
+    if (locked) return p;
+    locked = true;
+    $('#app').inert = true; $('#modal').inert = true;
+    $('#toast').classList.add('hidden');
+    $('#lock').classList.remove('hidden');
+    $('#lockPw').value = ''; showLockWait();
+    setTimeout(() => $('#lockPw').focus(), 50);
+    return p;
+  }
+  function unlock() {
+    locked = false; lastActive = Date.now();
+    clearInterval(lockTick);
+    $('#lock').classList.add('hidden'); $('#lockPw').value = ''; $('#lockMsg').textContent = '';
+    $('#app').inert = false; $('#modal').inert = false;
+    unlockWaiters.splice(0).forEach(res => res());
+  }
+  // 여러 번 틀려 기다려야 하면 남은 시간을 보여 주고 입력을 막는다
+  function showLockWait() {
+    clearInterval(lockTick);
+    const tick = () => {
+      const w = Lock.waitMs();
+      $('#lockPw').disabled = $('#lockBtn').disabled = w > 0;
+      if (w > 0) $('#lockMsg').textContent = `여러 번 틀렸습니다. ${Math.ceil(w / 1000)}초 뒤에 다시 시도하세요.`;
+      else { clearInterval(lockTick); if (/초 뒤에/.test($('#lockMsg').textContent)) { $('#lockMsg').textContent = ''; $('#lockPw').focus(); } }
+    };
+    tick(); if (Lock.waitMs() > 0) lockTick = setInterval(tick, 500);
+  }
+  $('#lockForm').onsubmit = async e => {
+    e.preventDefault();
+    const pw = $('#lockPw').value; if (!pw) return;
+    $('#lockBtn').disabled = true;
+    let r; try { r = await Lock.verify(pw); } catch (err) { r = { ok: false, waitMs: 0, left: 0, error: err }; }
+    $('#lockBtn').disabled = false;
+    if (r.ok) return unlock();
+    $('#lockPw').value = '';
+    if (r.waitMs > 0) return showLockWait();
+    $('#lockMsg').textContent = r.error ? '확인하지 못했습니다. 다시 시도하세요.' : `비밀번호가 맞지 않습니다.${r.left ? ` (${r.left}번 더 틀리면 30초 대기)` : ''}`;
+    $('#lockPw').focus();
+  };
+  // 비밀번호를 잊었을 때: 잠금만 풀어 주면 잠금의 의미가 없으므로 이 기기의 데이터와 드롭박스 연결까지 함께 지운다
+  $('#lockForgot').onclick = async () => {
+    if (!confirm('비밀번호를 초기화하면 이 기기에 저장된 가계부 데이터와 드롭박스 연결이 함께 지워집니다.\n\n드롭박스에 있는 사본은 그대로 남습니다. 초기화한 뒤 드롭박스에 다시 연결하면 데이터를 내려받습니다.\n드롭박스로 동기화하지 않았거나 아직 올라가지 않은 변경은 되살릴 수 없습니다.\n\n계속할까요?')) return;
+    if (prompt('확인을 위해 "초기화"라고 입력하세요') !== '초기화') return;
+    try { await StoreUtil.idbSet('ledger', StoreUtil.emptyData()); await StoreUtil.idbSet('dirty', false); } catch (e) {}
+    try { localStorage.removeItem('ledger'); } catch (e) {}
+    Sync.init(); Sync.disconnect();
+    Lock.clear();
+    location.reload();
+  };
+  // 일정 시간 쓰지 않으면 다시 잠근다
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => document.addEventListener(ev, () => { if (!locked) lastActive = Date.now(); }, { passive: true, capture: true }));
+  function lockIfIdle() { const m = Lock.idleMin(); if (!locked && m > 0 && Date.now() - lastActive >= m * 60000) lockNow(); }
+  setInterval(lockIfIdle, 10000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lockIfIdle(); });
+
+  // 비밀번호 설정·변경 창
+  function lockSetup() {
+    const on = Lock.enabled();
+    openModal(`<form id="lockSetForm" class="form" autocomplete="off"><div class="modal-h"><h2>${on ? '비밀번호 변경' : '앱 잠금 비밀번호 설정'}</h2><button type="button" class="x" data-action="close">✕</button></div>
+      ${on ? '<label><span>현재 비밀번호</span><input name="cur" type="password" autocomplete="off" required autofocus></label>' : ''}
+      <label><span>새 비밀번호 (${Lock.MIN_LENGTH}자 이상)</span><input name="pw" type="password" autocomplete="new-password" minlength="${Lock.MIN_LENGTH}" required ${on ? '' : 'autofocus'}></label>
+      <label><span>새 비밀번호 확인</span><input name="pw2" type="password" autocomplete="new-password" required></label>
+      <p class="neg small" id="lockSetMsg" role="alert"></p>
+      <p class="muted small">비밀번호를 잊으면 되찾을 수 없습니다. 그때는 이 기기의 데이터를 지우고 드롭박스에서 다시 받아야 합니다.</p>
+      <div class="modal-f"><button class="btn primary">저장</button></div></form>`,
+      card => { $('#lockSetForm', card).onsubmit = async e => {
+        e.preventDefault(); const f = e.target, msg = $('#lockSetMsg', card);
+        if (f.pw.value !== f.pw2.value) { msg.textContent = '새 비밀번호가 서로 다릅니다.'; return; }
+        try {
+          if (on) { const r = await Lock.verify(f.cur.value); if (!r.ok) { msg.textContent = r.waitMs > 0 ? `여러 번 틀렸습니다. ${Math.ceil(r.waitMs / 1000)}초 뒤에 다시 시도하세요.` : '현재 비밀번호가 맞지 않습니다.'; f.cur.value = ''; f.cur.focus(); return; } }
+          await Lock.set(f.pw.value, on ? Lock.idleMin() : 5);
+        } catch (err) { msg.textContent = err.message; return; }
+        closeModal(); rerender(); toast(on ? '비밀번호를 바꿨습니다' : '앱 잠금을 켰습니다');
+      }; });
+  }
+  function lockOff() {
+    openModal(`<form id="lockOffForm" class="form" autocomplete="off"><div class="modal-h"><h2>앱 잠금 끄기</h2><button type="button" class="x" data-action="close">✕</button></div>
+      <label><span>현재 비밀번호</span><input name="cur" type="password" autocomplete="off" required autofocus></label>
+      <p class="neg small" id="lockOffMsg" role="alert"></p>
+      <div class="modal-f"><button class="btn primary">잠금 끄기</button></div></form>`,
+      card => { $('#lockOffForm', card).onsubmit = async e => {
+        e.preventDefault(); const f = e.target;
+        let r; try { r = await Lock.verify(f.cur.value); } catch (err) { r = { ok: false, waitMs: 0 }; }
+        if (!r.ok) { $('#lockOffMsg', card).textContent = r.waitMs > 0 ? `여러 번 틀렸습니다. ${Math.ceil(r.waitMs / 1000)}초 뒤에 다시 시도하세요.` : '비밀번호가 맞지 않습니다.'; f.cur.value = ''; f.cur.focus(); return; }
+        Lock.clear(); closeModal(); rerender(); toast('앱 잠금을 껐습니다');
+      }; });
+  }
+  Object.assign(actions, { lockSetup, lockOff, lockNow: () => { lockNow(); } });
+
   // ---------- 시작 ----------
   async function start() {
+    await lockNow(); // 앱 잠금이 켜져 있으면 비밀번호가 맞을 때까지 아무것도 그리지 않는다
     await S.load();
     Sync.init();
     try { if (await Sync.handleRedirect()) toast('드롭박스에 연결했습니다'); } catch (e) { alert(e.message); }
