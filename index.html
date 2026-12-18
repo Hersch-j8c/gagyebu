@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3a5f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>우리집 가계부</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <nav id="sidebar">
+    <div class="brand"><img src="icons/icon-192.png" alt=""><span>우리집 가계부</span></div>
+    <a href="#/home" data-nav="home"><span class="ico">🏠</span><span>홈</span></a>
+    <a href="#/accounts" data-nav="accounts"><span class="ico">🏦</span><span>계좌</span></a>
+    <a href="#/register" data-nav="register"><span class="ico">📒</span><span>거래</span></a>
+    <a href="#/reports" data-nav="reports"><span class="ico">📊</span><span>통계</span></a>
+    <a href="#/budget" data-nav="budget"><span class="ico">🎯</span><span>예산</span></a>
+    <a href="#/schedules" data-nav="schedules"><span class="ico">🔁</span><span>정기거래</span></a>
+    <a href="#/settings" data-nav="settings"><span class="ico">⚙️</span><span>설정</span></a>
+    <div class="sync-box" id="syncBox"></div>
+  </nav>
+  <main id="main"></main>
+  <button id="fab" title="거래 입력" aria-label="거래 입력">＋</button>
+</div>
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card" id="modalCard"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="store.js"></script>
+<script src="qif.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
