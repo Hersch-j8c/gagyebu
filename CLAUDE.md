@@ -28,11 +28,12 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
 
 | 파일 | 역할 |
 |---|---|
-| `index.html` | 껍데기. 스크립트 순서: `store.js` → `lock.js` → `qif.js` → `sync.js` → `app.js` |
+| `index.html` | 껍데기. 스크립트 순서: `store.js` → `lock.js` → `qif.js` → `crypt.js` → `sync.js` → `app.js` |
 | `app.js` | 화면 전체. 해시 라우터(`#/home`, `#/accounts`, `#/register/<계좌id>`, `#/reports`, `#/budget`, `#/schedules`, `#/settings`), `data-action` 클릭 위임, 모달 |
 | `store.js` | IndexedDB 저장, `upsert`/`remove`(삭제 표시), `merge`(레코드 단위 병합) |
 | `sync.js` | 드롭박스 OAuth(PKCE, 서버 없음), `/ledger.json` 다운로드 → 병합 → 업로드(`rev` 충돌 시 재시도), 월별 `/backup/` |
 | `lock.js` | 앱 잠금(화면 잠금). 비밀번호 해시(PBKDF2)를 `localStorage`의 `gagyebu.lock`에만 저장한다. 기기별 설정이라 `Store.data`와 드롭박스에는 넣지 않는다. 데이터 암호화는 아니다 |
+| `crypt.js` | 드롭박스 파일 암호화(선택 기능). 암호 문구 → PBKDF2 → AES-256-GCM. 암호화 파일은 첫 줄이 `GAGYEBU-ENC-1`이라 JSON으로 읽히지 않는다. 그래서 암호화를 모르는 예전 버전은 오류로 멈추고 평문으로 덮어쓰지 않는다. **이 형식을 JSON으로 바꾸지 않는다.** 키는 기기의 IndexedDB(`encKey`)에만 둔다 |
 | `qif.js` | QIF 파싱, 가져오기 계획(`buildImport`), 이체 짝맞춤 |
 | `styles.css` | 760px 이하는 모바일 레이아웃(하단 탭, 아래에서 올라오는 모달). 다크 모드 지원 |
 | `sw.js` | 서비스 워커. 네트워크 우선, 실패 시 캐시 |
@@ -82,6 +83,6 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
 - SplashMoney에서 아직 QIF로 내보내지 않은 계좌: IBK기업은행, 국민직장인우대종합통장, 대출, 듀얼K 입출금통장, 신한 알.쏠적금, 케이 주거래우대자유적금
 - 상대 계좌를 못 찾은 이체 484건. 대부분 2008~2017년 거래로, 해지된 예전 계좌로 간 것으로 보인다.
 - QIF에는 개시 잔액이 없다. 계좌 수정 창의 "현재 잔액으로 맞추기"로 맞춘다.
-- 드롭박스의 `ledger.json`은 암호화하지 않은 평문이다. 필요하면 나중에 암호 문구 기반 AES-GCM 암호화를 넣을 수 있다.
+- 드롭박스의 `ledger.json`은 기본이 평문이다. 설정에서 암호화를 켜면 암호화해서 올린다. 기기에 저장된 데이터(IndexedDB)는 암호화하지 않는다.
 - 투자 종목 현재가는 직접 입력한다.
 - 같은 거래를 두 기기에서 고치면 기기 시계 기준 `updatedAt`이 큰 쪽이 남는다.

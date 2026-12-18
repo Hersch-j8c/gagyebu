@@ -1,7 +1,7 @@
 /* 우리집 가계부 — 화면과 동작 */
 (function () {
   'use strict';
-  const APP_VERSION = '1.1.0'; // scripts/bump-version.js 로 변경
+  const APP_VERSION = '1.2.0'; // scripts/bump-version.js 로 변경
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const uid = StoreUtil.uid;
@@ -410,7 +410,7 @@
     <section class="card"><div class="card-h"><h2>드롭박스 동기화</h2><span class="tag ${conn ? '' : 'gray'}">${conn ? '연결됨' : '연결 안 됨'}</span></div>
       ${conn ? `<p>PC와 휴대폰이 같은 드롭박스 파일(<code>앱/…/ledger.json</code>)을 함께 씁니다. 변경 후 몇 초 뒤, 그리고 앱을 열 때마다 자동으로 동기화됩니다.</p>
         <p class="muted small">마지막 동기화: ${Sync.lastSync ? new Date(Sync.lastSync).toLocaleString('ko-KR') : '없음'}${Sync.state === 'error' ? ` · <span class="neg">${esc(Sync.message)}</span>` : ''}</p>
-        <div class="row gap"><button class="btn primary" data-action="syncNow">지금 동기화</button><button class="btn" data-action="dbxDisconnect">연결 해제</button></div>`
+        <div class="row gap"><button class="btn primary" data-action="syncNow">지금 동기화</button><button class="btn" data-action="dbxDisconnect">연결 해제</button></div>${encBlock()}`
       : `<ol class="steps small">
           <li><a href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noopener">드롭박스 개발자 페이지</a>에서 <b>Scoped access → App folder</b>로 앱을 만듭니다.</li>
           <li><b>Permissions</b> 탭에서 <code>files.content.write</code>, <code>files.content.read</code>를 체크하고 Submit.</li>
@@ -442,6 +442,50 @@
     const r = $('#restoreFile'); if (r) r.onchange = () => restoreBackup(r.files[0]);
     const li = $('#lockIdle'); if (li) li.onchange = () => { Lock.setIdleMin(li.value); toast('자동 잠금 시간을 바꿨습니다'); };
   };
+  // 드롭박스 파일 암호화 (드롭박스 카드 안)
+  function encBlock() {
+    if (!Crypt.supported()) return '';
+    const on = Sync.encrypted(), issue = Sync.encIssue;
+    let body;
+    if (issue === 'need-pass' || issue === 'wrong-pass') body = `<p class="neg small">${issue === 'need-pass' ? '드롭박스 파일이 암호화되어 있습니다. 다른 기기에서 정한 암호 문구를 입력해야 동기화됩니다.' : '다른 기기에서 암호 문구를 바꿨습니다. 새 암호 문구를 입력해야 동기화됩니다.'}</p>
+      <div class="row gap"><button class="btn primary" data-action="encSetup" data-mode="join">암호 문구 입력</button></div>`;
+    else if (issue === 'remote-plain') body = `<p class="neg small">드롭박스 파일의 암호화가 풀려 있습니다. 다른 기기에서 암호화를 껐다면 이 기기에서도 끄세요. 끈 적이 없다면 다시 암호화하세요.</p>
+      <div class="row gap wrap"><button class="btn" data-action="encOff">이 기기에서도 끄기</button><button class="btn primary" data-action="encRe">다시 암호화</button></div>`;
+    else if (on) body = `<div class="row gap wrap"><button class="btn" data-action="encSetup" data-mode="change">암호 문구 변경</button><button class="btn" data-action="encOff">암호화 끄기</button></div>`;
+    else body = `<div class="row gap"><button class="btn" data-action="encSetup" data-mode="new">암호화 켜기</button></div>`;
+    return `<div class="subsec"><div class="card-h"><h3>드롭박스 파일 암호화</h3><span class="tag ${on && !issue ? '' : 'gray'}">${issue ? '확인 필요' : on ? '켜짐' : '꺼짐'}</span></div>
+      <p class="small">드롭박스에 올리는 가계부 파일과 월별 백업을 암호 문구로 암호화합니다. 드롭박스 계정이 뚫려도 암호 문구 없이는 내용을 볼 수 없습니다.</p>${body}</div>`;
+  }
+  function encSetup(mode) {
+    const join = mode === 'join';
+    openModal(`<form id="encForm" class="form" autocomplete="off"><div class="modal-h"><h2>${join ? '암호 문구 입력' : mode === 'change' ? '암호 문구 변경' : '드롭박스 파일 암호화 켜기'}</h2><button type="button" class="x" data-action="close">✕</button></div>
+      <label><span>${join ? '다른 기기에서 정한 암호 문구' : `새 암호 문구 (${Crypt.MIN_LENGTH}자 이상)`}</span><input name="pw" type="password" autocomplete="off" minlength="${Crypt.MIN_LENGTH}" required autofocus></label>
+      ${join ? '' : '<label><span>암호 문구 확인</span><input name="pw2" type="password" autocomplete="off" required></label>'}
+      <p class="neg small" id="encMsg" role="alert"></p>
+      ${join ? '' : `<ul class="muted small steps"><li><b>모든 기기의 앱을 먼저 최신 버전으로 업데이트하세요.</b> 예전 버전은 암호화된 파일을 읽지 못해 동기화가 멈춥니다.</li>
+        <li>다른 기기에서도 같은 암호 문구를 한 번씩 입력해야 합니다.</li>
+        <li>암호 문구는 어디에도 저장되지 않아 되찾을 수 없습니다. 잊지 않을 곳에 적어 두세요.</li></ul>`}
+      <div class="modal-f"><button class="btn primary">${join ? '확인' : '암호화해서 올리기'}</button></div></form>`,
+      card => { $('#encForm', card).onsubmit = async e => {
+        e.preventDefault(); const f = e.target, msg = $('#encMsg', card), btn = $('button.primary', f);
+        if (!join && f.pw.value !== f.pw2.value) { msg.textContent = '암호 문구가 서로 다릅니다.'; return; }
+        const label = btn.textContent; btn.disabled = true; btn.textContent = '처리 중…'; msg.textContent = '';
+        try {
+          const r = await Sync.setPassphrase(f.pw.value);
+          closeModal(); rerender();
+          toast({ joined: '암호 문구를 확인했습니다. 동기화합니다', changed: '암호 문구를 바꿨습니다', enabled: '드롭박스 파일을 암호화했습니다' }[r], 3500);
+        } catch (err) { msg.textContent = err.message; btn.disabled = false; btn.textContent = label; }
+      }; });
+  }
+  async function encOff() {
+    if (!confirm('드롭박스의 가계부 파일을 암호화하지 않은 상태로 되돌립니다. 계속할까요?')) return;
+    try { await Sync.disableEncryption(); toast('드롭박스 파일 암호화를 껐습니다'); } catch (e) { alert('끄지 못했습니다: ' + e.message); }
+    rerender();
+  }
+  async function encRe() {
+    try { await Sync.reEncrypt(); toast('다시 암호화해서 올렸습니다'); } catch (e) { alert('암호화하지 못했습니다: ' + e.message); }
+    rerender();
+  }
   function lockCard() {
     if (!Lock.supported()) return `<section class="card"><div class="card-h"><h2>앱 잠금</h2><span class="tag gray">사용 불가</span></div><p class="muted small">이 브라우저에서는 앱 잠금을 쓸 수 없습니다.</p></section>`;
     const on = Lock.enabled(), idle = Lock.idleMin();
@@ -498,7 +542,18 @@
   async function restoreBackup(file) {
     if (!file) return;
     try {
-      const d = JSON.parse(await file.text());
+      let text = await file.text();
+      const h = Crypt.header(text);
+      if (h) { // 암호화된 백업(드롭박스 backup 폴더에서 받은 파일)
+        let plain = null;
+        if (Sync.enc) { try { plain = await Crypt.decrypt(text, Sync.enc); } catch (e) {} }
+        if (plain === null) {
+          const p = prompt('암호화된 백업입니다. 암호 문구를 입력하세요'); if (!p) return;
+          try { plain = await Crypt.decrypt(text, await Crypt.deriveKey(p, h.salt, h.iter)); } catch (e) { throw new Error('암호 문구가 맞지 않습니다'); }
+        }
+        text = plain;
+      }
+      const d = JSON.parse(text);
       if (!d.schema) throw new Error('형식 오류');
       const mode = confirm('백업을 현재 데이터와 합칠까요?\n[확인] 합치기  [취소] 그만두기');
       if (!mode) return;
@@ -874,6 +929,7 @@
     try { await StoreUtil.idbSet('ledger', StoreUtil.emptyData()); await StoreUtil.idbSet('dirty', false); } catch (e) {}
     try { localStorage.removeItem('ledger'); } catch (e) {}
     Sync.init(); Sync.disconnect();
+    try { await Sync._keyStore.set(null); } catch (e) {} // 드롭박스 암호화 키도 지운다(새로고침 전에 확실히)
     Lock.clear();
     location.reload();
   };
@@ -915,13 +971,14 @@
         Lock.clear(); closeModal(); rerender(); toast('앱 잠금을 껐습니다');
       }; });
   }
-  Object.assign(actions, { lockSetup, lockOff, lockNow: () => { lockNow(); } });
+  Object.assign(actions, { lockSetup, lockOff, lockNow: () => { lockNow(); }, encSetup: el => encSetup(el.dataset.mode), encOff, encRe });
 
   // ---------- 시작 ----------
   async function start() {
     await lockNow(); // 앱 잠금이 켜져 있으면 비밀번호가 맞을 때까지 아무것도 그리지 않는다
     await S.load();
     Sync.init();
+    await Sync.loadKey();
     try { if (await Sync.handleRedirect()) toast('드롭박스에 연결했습니다'); } catch (e) { alert(e.message); }
     runAutoSchedules();
     window.addEventListener('hashchange', route);
