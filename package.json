@@ -1,0 +1,11 @@
+{
+  "name": "gagyebu",
+  "version": "1.0.0",
+  "private": true,
+  "description": "우리집 가계부 — PC·휴대폰 동기화 PWA (드롭박스)",
+  "scripts": {
+    "test": "node tests/qif.test.js && node tests/store.test.js",
+    "bump": "node scripts/bump-version.js",
+    "serve": "npx --yes http-server -p 8080 -c-1 ."
+  }
+}

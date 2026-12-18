@@ -1,0 +1,21 @@
+# ⚠️ 이 저장소는 공개(Public)입니다. 실제 가계부 데이터는 절대 올리지 마세요.
+*.qif
+*.QIF
+*.smy
+*.lst
+*.pdb
+가계부_백업_*.json
+가계부_거래내역_*.csv
+ledger*.json
+backup/
+export/
+private/
+
+# 개발 환경
+node_modules/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/

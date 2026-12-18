@@ -1,6 +1,7 @@
 /* 우리집 가계부 — 화면과 동작 */
 (function () {
   'use strict';
+  const APP_VERSION = '1.0.0'; // scripts/bump-version.js 로 변경
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const uid = StoreUtil.uid;
@@ -427,7 +428,7 @@
       <label class="btn">백업 불러오기<input type="file" id="restoreFile" accept=".json" hidden></label></div>
       <p class="muted small">데이터는 이 기기(브라우저)와 본인 드롭박스에만 저장됩니다. 드롭박스에는 매월 1회 <code>backup/</code> 폴더에 백업본도 남습니다.</p>
       <details><summary class="small">위험 영역</summary><button class="btn danger sm" data-action="wipe">이 기기의 데이터 모두 지우기</button></details></section>
-    <p class="muted small center">우리집 가계부 v1.0 · 거래 ${S.live('txns').length.toLocaleString()}건 · 계좌 ${accounts(true).length}개</p>`;
+    <p class="muted small center">우리집 가계부 v${APP_VERSION} · 거래 ${S.live('txns').length.toLocaleString()}건 · 계좌 ${accounts(true).length}개</p>`;
   }
   function categoryList() {
     const usage = new Map(); S.live('txns').forEach(t => { if (t.categoryId) usage.set(t.categoryId, (usage.get(t.categoryId) || 0) + 1); (t.splits || []).forEach(s => s.categoryId && usage.set(s.categoryId, (usage.get(s.categoryId) || 0) + 1)); });

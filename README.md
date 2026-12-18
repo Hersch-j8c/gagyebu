@@ -9,7 +9,7 @@ PWA는 `https://` 주소가 있어야 설치하고 동기화할 수 있습니다
 **A. Netlify (가장 쉬움)**
 1. https://app.netlify.com 에 무료 가입
 2. **Add new site → Deploy manually**
-3. 압축을 푼 `가계부앱` 폴더를 통째로 끌어다 놓기
+3. `gagyebu` 폴더 안의 파일을 모두 끌어다 놓기
 4. 생긴 주소(예: `https://abc-123.netlify.app`)를 기록. Site settings에서 이름을 바꿀 수 있음
 
 **B. GitHub Pages**
@@ -54,6 +54,12 @@ PWA는 `https://` 주소가 있어야 설치하고 동기화할 수 있습니다
 - SplashMoney QIF는 이체를 거래처 "Transfer"로만 기록하고 상대 계좌를 적지 않습니다. 앱이 **같은 날짜, 반대 금액**의 Transfer 거래를 자동으로 짝지어 상대 계좌를 복원합니다.
 - 짝을 못 찾은 이체는 "⇄ (상대 미상)"으로 표시되고, 수입·지출 통계에서는 빠집니다. 거래를 눌러 **받는 계좌**를 지정하면 정식 이체가 됩니다.
 - 나중에 다른 계좌의 QIF를 추가로 가져와도 됩니다. 이미 있는 거래는 건너뛰고, 남아 있던 "상대 미상" 이체와도 자동으로 짝을 맞춥니다.
+
+## 개발과 버전 관리
+
+- 소스: `C:\Users\mdhuh\Desktop\Playground\gagyebu` (git, `main` 브랜치 → GitHub Pages 자동 배포)
+- 개발 규칙과 구조: `CLAUDE.md`, 변경 이력: `CHANGELOG.md`
+- 테스트: `npm test` · 버전 올리기: `node scripts/bump-version.js 1.1.0`
 
 ## 파일 구성
 
