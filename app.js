@@ -1,7 +1,7 @@
 /* 우리집 가계부 — 화면과 동작 */
 (function () {
   'use strict';
-  const APP_VERSION = '1.2.0'; // scripts/bump-version.js 로 변경
+  const APP_VERSION = '1.3.0'; // scripts/bump-version.js 로 변경
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const uid = StoreUtil.uid;
@@ -43,6 +43,11 @@
     ['invest', '투자'], ['loan', '대출'], ['other', '기타'],
   ];
   const acctTypeLabel = t => (ACCT_TYPES.find(x => x[0] === t) || [0, '기타'])[1];
+  // 체크카드는 저장할 때 type 'card' + cardKind 'check'로 둔다(예전 버전이 모르는 type 값을 쓰면 계좌 목록에서 사라지므로).
+  // 화면에서만 별도 종류처럼 보여 준다.
+  const UI_TYPES = [...ACCT_TYPES.slice(0, 4), ['check', '체크카드'], ...ACCT_TYPES.slice(4)];
+  const isCheck = a => !!a && a.type === 'card' && a.cardKind === 'check';
+  const acctKind = a => (isCheck(a) ? 'check' : a.type);
   const FREQ = { daily: '매일', weekly: '매주', monthly: '매월', yearly: '매년' };
   const PALETTE = ['#2f6fb5', '#e0752d', '#3a9d5d', '#c94c4c', '#8a63c7', '#c9a227', '#2a9fa8', '#d45d9a', '#6b7a8f', '#9c6b3f', '#5d8a2b', '#b0b0b0'];
 
@@ -50,6 +55,14 @@
   const S = Store;
   const accounts = (all) => S.live('accounts').filter(a => all || !a.closed).sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name, 'ko'));
   const acctName = id => { const a = S.get('accounts', id); return a ? a.name : '(삭제된 계좌)'; };
+  // 체크카드로 쓴 돈은 연결된 통장에서 바로 빠진다. 그래서 거래는 연결 계좌에 기록하고, 어느 카드인지는 cardId로 남긴다.
+  function resolveCard(accountId) {
+    const a = S.get('accounts', accountId);
+    return isCheck(a) && S.get('accounts', a.linkedAccountId) ? { accountId: a.linkedAccountId, cardId: a.id } : { accountId, cardId: null };
+  }
+  const txnCard = t => (t.cardId ? S.get('accounts', t.cardId) : null);
+  const acctLabel = t => { const c = txnCard(t); return acctName(t.accountId) + (c ? ' · ' + c.name : ''); };
+  const cardSpent = (cardId, ym) => round2(-S.live('txns').filter(t => t.cardId === cardId && t.date && t.date.startsWith(ym)).reduce((s, t) => s + (+t.amount || 0), 0));
   const cats = () => S.live('categories');
   function catPath(id) {
     const c = S.get('categories', id); if (!c) return '';
@@ -87,7 +100,7 @@
     S.live('txns').slice().sort((a, b) => (a.date < b.date ? -1 : 1)).forEach(t => {
       if (!t.payee) return;
       const s = m.get(t.payee) || { n: 0 };
-      s.n++; s.categoryId = t.categoryId; s.sign = Math.sign(t.amount); s.accountId = t.accountId; s.transferAccountId = t.transferAccountId;
+      s.n++; s.categoryId = t.categoryId; s.sign = Math.sign(t.amount); s.accountId = txnCard(t) ? t.cardId : t.accountId; s.transferAccountId = t.transferAccountId;
       m.set(t.payee, s);
     });
     return m;
@@ -154,7 +167,7 @@
     const recent = S.live('txns').sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.updatedAt || 0) - (a.updatedAt || 0))).slice(0, 8);
     const empty = !accounts(true).length;
     return `
-    <header class="page-h"><h1>홈</h1><span class="muted">${ymLabel(ym)}</span></header>
+    <header class="page-h"><h1>홈</h1><div class="row gap"><span class="muted">${ymLabel(ym)}</span>${empty ? '' : '<button class="btn sm" data-action="smsImport">💬 문자 붙여넣기</button>'}</div></header>
     ${empty ? `<div class="card hero-empty"><h2>시작하기</h2><p>SplashMoney에서 내보낸 QIF 파일을 가져오거나, 계좌를 직접 추가하세요.</p>
       <div class="row gap"><a class="btn primary" href="#/settings">QIF 가져오기</a><button class="btn" data-action="editAccount">계좌 추가</button></div></div>` : ''}
     <section class="kpis">
@@ -177,7 +190,7 @@
       const cat = t.transferAccountId ? `⇄ ${esc(acctName(t.transferAccountId))}` : t.transfer ? '⇄ (상대 미상)' : t.splits && t.splits.length ? '분할' : esc(catPath(t.categoryId));
       return `<li data-action="editTxn" data-id="${t.id}" class="clickable">
         <div class="t-main"><b>${esc(t.payee || (t.transferAccountId ? '이체' : '(거래처 없음)'))}</b>
-        <small>${dayLabel(t.date)} · ${esc(acctName(t.accountId))}${cat ? ' · ' + cat : ''}${t.memo ? ' · ' + esc(t.memo) : ''}</small></div>
+        <small>${dayLabel(t.date)} · ${esc(acctLabel(t))}${cat ? ' · ' + cat : ''}${t.memo ? ' · ' + esc(t.memo) : ''}</small></div>
         <div class="right"><span class="${amtClass(t.amount)}">${money(t.amount)}</span>${showBal ? `<small>${money(balMap[t.id])}</small>` : ''}</div></li>`;
     }).join('')}</ul>`;
   }
@@ -186,14 +199,18 @@
   function viewAccounts() {
     const bal = balances();
     const list = accounts(ui.showClosed);
-    const groups = ACCT_TYPES.map(([k, label]) => ({ k, label, items: list.filter(a => a.type === k) })).filter(g => g.items.length);
-    return `<header class="page-h"><h1>계좌</h1><div class="row gap"><label class="chk"><input type="checkbox" id="showClosed" ${ui.showClosed ? 'checked' : ''}> 해지 계좌 보기</label><button class="btn primary" data-action="editAccount">＋ 계좌 추가</button></div></header>
+    const groups = UI_TYPES.map(([k, label]) => ({ k, label, items: list.filter(a => acctKind(a) === k) })).filter(g => g.items.length);
+    const ym = thisMonth();
+    return `<header class="page-h"><h1>계좌·카드</h1><div class="row gap wrap"><label class="chk"><input type="checkbox" id="showClosed" ${ui.showClosed ? 'checked' : ''}> 해지 계좌 보기</label><button class="btn" data-action="addCard">＋ 카드 추가</button><button class="btn primary" data-action="editAccount">＋ 계좌 추가</button></div></header>
     ${groups.map(g => {
-      const sum = g.items.reduce((s, a) => s + bal[a.id].total, 0);
-      return `<section class="card"><div class="card-h"><h2>${g.label}</h2><b class="${amtClass(sum)}">${money(sum)}</b></div>
+      // 체크카드는 잔액이 없다(돈은 연결 계좌에 있다). 대신 이번 달 사용액을 보여 준다
+      const chk = g.k === 'check';
+      const val = a => (chk ? -cardSpent(a.id, ym) : bal[a.id].total);
+      const sum = g.items.reduce((s, a) => s + val(a), 0);
+      return `<section class="card"><div class="card-h"><h2>${g.label}</h2><span>${chk ? '<small class="muted">이번 달 사용 </small>' : ''}<b class="${amtClass(sum)}">${money(chk ? -sum : sum)}</b></span></div>
       <ul class="list">${g.items.map(a => `<li class="clickable" data-action="openAccount" data-id="${a.id}">
-        <div><b>${esc(a.name)}</b>${a.closed ? ' <span class="tag">해지</span>' : ''}<small>${a.type === 'invest' && bal[a.id].holdings ? `예수금 ${money(bal[a.id].bal)} · 평가 ${money(bal[a.id].holdings)}` : a.note ? esc(a.note) : ''}</small></div>
-        <div class="right"><span class="${amtClass(bal[a.id].total)}">${money(bal[a.id].total)}</span><button class="btn sm ghost" data-action="editAccount" data-id="${a.id}" title="계좌 수정">✎</button></div></li>`).join('')}</ul></section>`;
+        <div><b>${esc(a.name)}</b>${a.closed ? ' <span class="tag">해지</span>' : ''}<small>${chk ? '→ ' + esc(S.get('accounts', a.linkedAccountId) ? acctName(a.linkedAccountId) : '연결 계좌 없음') + (a.note ? ' · ' + esc(a.note) : '') : a.type === 'invest' && bal[a.id].holdings ? `예수금 ${money(bal[a.id].bal)} · 평가 ${money(bal[a.id].holdings)}` : a.note ? esc(a.note) : ''}</small></div>
+        <div class="right"><span class="${amtClass(val(a))}">${money(chk ? -val(a) : val(a))}</span><button class="btn sm ghost" data-action="editAccount" data-id="${a.id}" title="수정">✎</button></div></li>`).join('')}</ul></section>`;
     }).join('') || '<div class="card"><p class="muted">계좌가 없습니다. 계좌를 추가하거나 설정에서 QIF를 가져오세요.</p></div>'}`;
   }
   afterRender.accounts = () => { const c = $('#showClosed'); c && (c.onchange = () => { ui.showClosed = c.checked; rerender(); }); };
@@ -205,20 +222,21 @@
     if (accId !== 'all' && !acc) ui.regAccount = 'all';
     let list = S.live('txns');
     let balMap = {};
+    const chk = isCheck(acc); // 체크카드: 그 카드로 쓴 거래만 모아 보여 준다(잔액은 연결 계좌에 있다)
     if (acc) {
-      list = list.filter(t => t.accountId === acc.id);
+      list = list.filter(t => t.accountId === acc.id || t.cardId === acc.id);
       const asc = StoreUtil.sortTxns(list, S.data.txns);
       let run = +acc.openingBalance || 0; asc.forEach(t => { run += +t.amount || 0; balMap[t.id] = round2(run); });
     }
     if (ui.regMonth !== 'all') list = list.filter(t => t.date.startsWith(ui.regMonth));
     const q = ui.regSearch.trim().toLowerCase();
-    if (q) list = list.filter(t => [t.payee, t.memo, catPath(t.categoryId), acctName(t.accountId), String(t.amount)].join(' ').toLowerCase().includes(q));
+    if (q) list = list.filter(t => [t.payee, t.memo, catPath(t.categoryId), acctLabel(t), String(t.amount)].join(' ').toLowerCase().includes(q));
     // 최신이 위. 같은 날짜 안에서도 나중 거래가 위에 와야 잔액이 아래에서 위로 이어진다.
     list = StoreUtil.sortTxns(list, S.data.txns, true);
     const ie = incomeExpense(list);
     const shown = list.slice(0, ui.regLimit);
     const bal = acc ? balances()[acc.id] : null;
-    return `<header class="page-h"><h1>${acc ? esc(acc.name) : '거래 내역'}</h1>${acc ? `<div class="row gap"><b class="big ${amtClass(bal.total)}">${money(bal.total)}</b><button class="btn sm" data-action="editAccount" data-id="${acc.id}">계좌 수정</button></div>` : ''}</header>
+    return `<header class="page-h"><h1>${acc ? esc(acc.name) : '거래 내역'}</h1><div class="row gap wrap">${acc ? (chk ? `<span><small class="muted">이번 달 사용 </small><b class="big neg">${money(cardSpent(acc.id, thisMonth()))}</b></span>` : `<b class="big ${amtClass(bal.total)}">${money(bal.total)}</b>`) + `<button class="btn sm" data-action="editAccount" data-id="${acc.id}">${acc.type === 'card' ? '카드 수정' : '계좌 수정'}</button>` : ''}<button class="btn sm" data-action="smsImport">💬 문자 붙여넣기</button></div></header>
     <div class="toolbar card">
       <select id="regAccount"><option value="all">전체 계좌</option>${accounts(true).map(a => `<option value="${a.id}" ${a.id === accId ? 'selected' : ''}>${esc(a.name)}${a.closed ? ' (해지)' : ''}</option>`).join('')}</select>
       <div class="monthnav"><button class="btn sm ghost" data-action="regMonth" data-d="-1" ${ui.regMonth === 'all' ? 'disabled' : ''}>‹</button>
@@ -228,7 +246,7 @@
     </div>
     ${acc && acc.type === 'invest' ? holdingsPanel(acc) : ''}
     <div class="summary-line"><span>${list.length.toLocaleString()}건</span><span>수입 <b class="pos">${money(ie.inc)}</b></span><span>지출 <b class="neg">${money(ie.exp)}</b></span></div>
-    <section class="card flush">${registerTable(shown, !!acc && !q, balMap)}
+    <section class="card flush">${registerTable(shown, !!acc && !q && !chk, balMap)}
       ${list.length > shown.length ? `<div class="center pad"><button class="btn" data-action="more">더 보기 (${(list.length - shown.length).toLocaleString()}건 남음)</button></div>` : ''}</section>`;
   }
   function monthOptions(sel) {
@@ -239,7 +257,7 @@
   function registerTable(list, showBal, balMap) {
     if (!list.length) return '<p class="muted pad">거래가 없습니다.</p>';
     return `<table class="reg desktop-only"><thead><tr><th>날짜</th><th>계좌</th><th>거래처</th><th>분류</th><th>메모</th><th class="num">금액</th>${showBal ? '<th class="num">잔액</th>' : ''}<th></th></tr></thead><tbody>
-      ${list.map(t => `<tr class="clickable" data-action="editTxn" data-id="${t.id}"><td>${t.date}</td><td>${esc(acctName(t.accountId))}</td><td>${esc(t.payee)}</td>
+      ${list.map(t => `<tr class="clickable" data-action="editTxn" data-id="${t.id}"><td>${t.date}</td><td>${esc(acctLabel(t))}</td><td>${esc(t.payee)}</td>
       <td>${t.transferAccountId ? '⇄ ' + esc(acctName(t.transferAccountId)) : t.transfer ? '⇄ (상대 미상)' : t.splits && t.splits.length ? '분할' : esc(catPath(t.categoryId))}</td><td class="memo">${esc(t.memo)}</td>
       <td class="num ${amtClass(t.amount)}">${money(t.amount, { unit: false })}</td>${showBal ? `<td class="num">${money(balMap[t.id], { unit: false })}</td>` : ''}<td>${t.cleared ? '✓' : ''}</td></tr>`).join('')}
     </tbody></table><div class="mobile-only">${txnList(list, showBal, balMap)}</div>`;
@@ -573,16 +591,17 @@
   function txnForm(t, opts = {}) {
     const kind = t.transferAccountId || t.transfer ? 'transfer' : t.amount > 0 ? 'income' : 'expense';
     const accs = accounts(!!t.id);
-    const accSel = (id, name, blank) => `<select name="${name}">${blank ? `<option value="" ${!id ? 'selected' : ''}>(상대 계좌 미상)</option>` : ''}${accs.map(a => `<option value="${a.id}" ${a.id === id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`;
+    // 체크카드는 "카드 이름 (체크 → 통장)"으로 보여 주고, 이체의 받는 계좌에는 넣지 않는다
+    const accSel = (id, name, blank) => `<select name="${name}">${blank ? `<option value="" ${!id ? 'selected' : ''}>(상대 계좌 미상)</option>` : ''}${accs.filter(a => !(blank && isCheck(a))).map(a => `<option value="${a.id}" ${a.id === id ? 'selected' : ''}>${esc(a.name)}${isCheck(a) ? ` (체크 → ${esc(S.get('accounts', a.linkedAccountId) ? acctName(a.linkedAccountId) : '연결 없음')})` : ''}</option>`).join('')}</select>`;
     const payees = [...payeeStats().entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 400);
     const splits = t.splits && t.splits.length ? t.splits : null;
     return `<form id="txnForm" class="form" autocomplete="off">
-      <div class="modal-h"><h2>${opts.title || (t.id ? '거래 수정' : '거래 입력')}</h2><button type="button" class="x" data-action="close">✕</button></div>
+      <div class="modal-h"><h2>${opts.title || (t.id ? '거래 수정' : '거래 입력')}</h2><span class="row gap">${!t.id && !opts.title ? '<button type="button" class="btn sm ghost" data-action="smsImport">💬 문자로 입력</button>' : ''}<button type="button" class="x" data-action="close">✕</button></span></div>
       <div class="seg full" id="kindSeg">${[['expense', '지출'], ['income', '수입'], ['transfer', '이체']].map(([k, l]) => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
       <input type="hidden" name="kind" value="${kind}">
       <label class="amount-field"><span>금액</span><input name="amount" inputmode="decimal" required value="${t.amount ? Math.abs(t.amount).toLocaleString('ko-KR') : ''}" placeholder="0" autofocus><em>원</em></label>
       <div class="two"><label><span>날짜</span><input type="date" name="date" value="${t.date || today()}" required></label>
-        <label><span id="accLabel">${kind === 'transfer' ? '보내는 계좌' : '계좌'}</span>${accSel(t.accountId, 'accountId')}</label></div>
+        <label><span id="accLabel">${kind === 'transfer' ? '보내는 계좌' : '계좌·카드'}</span>${accSel(txnCard(t) ? t.cardId : t.accountId, 'accountId')}</label></div>
       <label class="transfer-only"><span>받는 계좌</span>${accSel(t.transfer && !t.transferAccountId ? '' : t.transferAccountId || (accs.find(a => a.id !== t.accountId) || {}).id, 'transferAccountId', true)}</label>
       <label><span>거래처</span><input name="payee" list="payeeList" value="${esc(t.payee || '')}" placeholder="예: 교통_자동차, 이마트"><datalist id="payeeList">${payees.map(([p]) => `<option value="${esc(p)}">`).join('')}</datalist></label>
       <label class="cat-only ${splits ? 'hidden' : ''}"><span>분류</span><select name="categoryId">${catOptions(t.categoryId)}</select></label>
@@ -602,7 +621,7 @@
     const setKind = k => {
       f.kind.value = k; $$('#kindSeg button', card).forEach(b => b.classList.toggle('on', b.dataset.kind === k));
       card.classList.toggle('is-transfer', k === 'transfer');
-      $('#accLabel', card).textContent = k === 'transfer' ? '보내는 계좌' : '계좌';
+      $('#accLabel', card).textContent = k === 'transfer' ? '보내는 계좌' : '계좌·카드';
     };
     setKind(f.kind.value);
     $$('#kindSeg button', card).forEach(b => (b.onclick = () => setKind(b.dataset.kind)));
@@ -646,7 +665,8 @@
       const kind = f.kind.value, amt = Math.abs(parseNum(f.amount.value));
       if (!amt) { alert('금액을 입력하세요'); return; }
       const sign = kind === 'income' ? 1 : -1;
-      const rec = { id: t.id, accountId: f.accountId.value, date: f.date.value, amount: round2(sign * amt), payee: f.payee.value.trim(), memo: f.memo.value.trim(), cleared: f.cleared.checked, categoryId: null, splits: null, transferAccountId: null, transfer: false };
+      const rc = resolveCard(f.accountId.value);
+      const rec = { id: t.id, accountId: rc.accountId, cardId: kind === 'transfer' ? null : rc.cardId, date: f.date.value, amount: round2(sign * amt), payee: f.payee.value.trim(), memo: f.memo.value.trim(), cleared: f.cleared.checked, categoryId: null, splits: null, transferAccountId: null, transfer: false };
       if (kind === 'transfer') {
         rec.transferAccountId = f.transferAccountId.value || null;
         rec.transfer = !rec.transferAccountId;
@@ -685,9 +705,9 @@
     if (!t) return;
     openModal(txnForm(t), card => mountTxnForm(card, t, (rec, again) => {
       saveTxn(rec);
-      try { localStorage.setItem('gagyebu.lastAccount', rec.accountId); } catch (e) {}
+      try { localStorage.setItem('gagyebu.lastAccount', rec.cardId || rec.accountId); } catch (e) {}
       toast(id ? '수정했습니다' : '저장했습니다');
-      if (again) { editTxn(null, { accountId: rec.accountId, date: rec.date }); rerender(); return; }
+      if (again) { editTxn(null, { accountId: rec.cardId || rec.accountId, date: rec.date }); rerender(); return; }
       closeModal(); rerender();
     }));
   }
@@ -699,26 +719,120 @@
   }
 
   // ---------- 모달: 계좌 ----------
-  function editAccount(id) {
-    const a = id ? Object.assign({}, S.get('accounts', id)) : { type: 'checking', openingBalance: 0, currency: 'KRW' };
+  function editAccount(id, preset) {
+    const a = id ? Object.assign({}, S.get('accounts', id)) : Object.assign({ type: 'checking', openingBalance: 0, currency: 'KRW' }, preset);
     const used = id && S.live('txns').some(t => t.accountId === id);
-    openModal(`<form id="accForm" class="form"><div class="modal-h"><h2>${id ? '계좌 수정' : '계좌 추가'}</h2><button type="button" class="x" data-action="close">✕</button></div>
-      <label><span>계좌 이름</span><input name="name" required value="${esc(a.name || '')}" autofocus></label>
-      <div class="two"><label><span>종류</span><select name="type">${ACCT_TYPES.map(([k, l]) => `<option value="${k}" ${k === a.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label><span>시작 잔액</span><input name="openingBalance" inputmode="decimal" value="${a.openingBalance ? a.openingBalance.toLocaleString('ko-KR') : '0'}"></label></div>
-      ${id ? `<label><span>현재 잔액으로 맞추기 (선택)</span><input name="target" inputmode="decimal" placeholder="SplashMoney에 보이는 잔액 입력 → 시작 잔액 자동 계산"></label>` : ''}
-      <p class="muted small">대출·신용카드는 갚아야 할 금액을 마이너스(-)로 입력합니다. ‘현재 잔액으로 맞추기’는 미래 날짜 거래까지 포함한 최종 잔액 기준입니다.</p>
+    const kind0 = acctKind(a), cardish = k => k === 'card' || k === 'check';
+    const banks = accounts(true).filter(x => x.type !== 'card' && x.id !== id);
+    openModal(`<form id="accForm" class="form"><div class="modal-h"><h2 id="accTitle"></h2><button type="button" class="x" data-action="close">✕</button></div>
+      <label><span id="accNameLabel">계좌 이름</span><input name="name" required value="${esc(a.name || '')}" autofocus></label>
+      <div class="two"><label><span>종류</span><select name="type">${UI_TYPES.map(([k, l]) => `<option value="${k}" ${k === kind0 ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="not-check"><span>시작 잔액</span><input name="openingBalance" inputmode="decimal" value="${a.openingBalance ? a.openingBalance.toLocaleString('ko-KR') : '0'}"></label></div>
+      <label class="check-only"><span>연결 계좌 (결제 금액이 빠져나가는 통장)</span><select name="linkedAccountId">${banks.length ? '' : '<option value="">먼저 통장 계좌를 추가하세요</option>'}${banks.map(b => `<option value="${b.id}" ${b.id === a.linkedAccountId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+      <p class="muted small check-only">체크카드로 쓴 금액은 연결 계좌의 거래로 기록되어 그 통장 잔액에서 바로 빠집니다. 카드별 사용 내역은 따로 모아 볼 수 있습니다.</p>
+      ${id ? `<label class="not-check"><span>현재 잔액으로 맞추기 (선택)</span><input name="target" inputmode="decimal" placeholder="SplashMoney에 보이는 잔액 입력 → 시작 잔액 자동 계산"></label>` : ''}
+      <p class="muted small not-check">대출·신용카드는 갚아야 할 금액을 마이너스(-)로 입력합니다. ‘현재 잔액으로 맞추기’는 미래 날짜 거래까지 포함한 최종 잔액 기준입니다.</p>
+      <label><span>문자 인식 이름 (선택, 쉼표로 여러 개)</span><input name="smsMatch" value="${esc(a.smsMatch || '')}" placeholder="예: 신한 1234"></label>
+      <p class="muted small">결제 문자에 들어 있는 카드사·은행 이름과 번호 끝자리를 적어 두면, 문자를 붙여넣을 때 자동으로 고릅니다. 비워 두어도 한 번 고르면 기억합니다.</p>
       <label><span>메모 (계좌번호 끝자리, 만기일 등)</span><input name="note" value="${esc(a.note || '')}"></label>
       <div class="two"><label><span>표시 순서</span><input name="order" type="number" value="${a.order || 0}"></label><label class="chk"><input type="checkbox" name="closed" ${a.closed ? 'checked' : ''}> 해지(목록에서 숨김)</label></div>
       <div class="modal-f">${id ? `<button type="button" class="btn danger" data-action="deleteAccount" data-id="${id}" ${used ? 'title="거래가 있는 계좌는 해지로 숨기는 것을 권합니다"' : ''}>삭제</button>` : ''}<button class="btn primary">저장</button></div></form>`,
-      card => { $('#accForm', card).onsubmit = e => {
-        e.preventDefault(); const f = e.target;
-        let ob = round2(parseNum(f.openingBalance.value));
-        if (f.target && f.target.value.trim()) { const sum = S.live('txns').filter(t => t.accountId === id).reduce((x, t) => x + (+t.amount || 0), 0); ob = round2(parseNum(f.target.value) - sum); }
-        S.upsert('accounts', { id: a.id, name: f.name.value.trim(), type: f.type.value, openingBalance: ob, note: f.note.value.trim(), order: id ? (+f.order.value || 0) : Math.max(0, ...S.live('accounts').map(x => x.order || 0)) + 1, closed: f.closed.checked, currency: a.currency || 'KRW' });
-        closeModal(); rerender();
-      }; });
+      card => {
+        const f = $('#accForm', card);
+        const sync = () => {
+          const k = f.type.value;
+          $$('.check-only', card).forEach(el => el.classList.toggle('hidden', k !== 'check'));
+          $$('.not-check', card).forEach(el => el.classList.toggle('hidden', k === 'check'));
+          $('#accTitle', card).textContent = (cardish(k) ? '카드 ' : '계좌 ') + (id ? '수정' : '추가');
+          $('#accNameLabel', card).textContent = cardish(k) ? '카드 이름' : '계좌 이름';
+        };
+        f.type.onchange = sync; sync();
+        f.onsubmit = e => {
+          e.preventDefault();
+          const k = f.type.value, chk = k === 'check';
+          if (chk && !f.linkedAccountId.value) { alert('체크카드는 연결할 통장 계좌가 필요합니다. 먼저 통장 계좌를 추가하세요.'); return; }
+          let ob = chk ? 0 : round2(parseNum(f.openingBalance.value));
+          if (!chk && f.target && f.target.value.trim()) { const sum = S.live('txns').filter(t => t.accountId === id).reduce((x, t) => x + (+t.amount || 0), 0); ob = round2(parseNum(f.target.value) - sum); }
+          S.upsert('accounts', { id: a.id, name: f.name.value.trim(), type: chk ? 'card' : k, cardKind: chk ? 'check' : k === 'card' ? 'credit' : null, linkedAccountId: chk ? f.linkedAccountId.value : null, smsMatch: f.smsMatch.value.trim(), openingBalance: ob, note: f.note.value.trim(), order: id ? (+f.order.value || 0) : Math.max(0, ...S.live('accounts').map(x => x.order || 0)) + 1, closed: f.closed.checked, currency: a.currency || 'KRW' });
+          closeModal(); rerender();
+        };
+      });
   }
+  // ---------- 모달: 결제 문자 붙여넣기 ----------
+  // 문자를 읽어 거래 후보를 보여 주고, 사용자가 확인·수정한 뒤 한꺼번에 기록한다.
+  function smsImport() {
+    if (!accounts().length) { toast('먼저 계좌나 카드를 추가하세요'); editAccount(); return; }
+    const accs = accounts();
+    const payees = [...payeeStats().entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 400);
+    const catOpts = sel => catOptions(sel).replace(/<option value="__new">[^<]*<\/option>/, '');
+    let msgs = [];
+    // 같은 가맹점을 지난번에 어떻게 기록했는지(거래처·분류) 찾아 채워 준다
+    const lastFor = merchant => (merchant ? StoreUtil.sortTxns(S.live('txns').filter(t => t.merchant === merchant), S.data.txns, true)[0] : null);
+    const isDup = (m, date) => S.live('txns').some(t => t.date === date && Math.abs(Math.abs(+t.amount) - m.amount) < 0.005 && (t.merchant || '') === m.merchant && !!m.merchant);
+    const itemHtml = (m, i) => {
+      const acc = Sms.matchAccount(m, accs) || S.get('accounts', localStorage.getItem('gagyebu.lastAccount')) || accs[0];
+      const prev = lastFor(m.merchant), dup = isDup(m, m.date), foreign = m.currency !== 'KRW';
+      return `<div class="sms-item" data-i="${i}">
+        <label class="chk sms-head"><input type="checkbox" class="s-on" ${dup ? '' : 'checked'}> <b>${esc(m.merchant || '(가맹점을 못 읽음)')}</b>
+          <span class="${m.kind === 'income' ? 'pos' : 'neg'}">${foreign ? esc(m.currency) + ' ' + m.amount : money(m.kind === 'income' ? m.amount : -m.amount)}</span>
+          ${m.cancel ? '<span class="tag">취소</span>' : ''}${m.installment && m.installment !== '일시불' ? `<span class="tag">${esc(m.installment)}</span>` : ''}${dup ? '<span class="tag gray">이미 기록됨</span>' : ''}</label>
+        ${foreign ? '<p class="neg small">외화 결제입니다. 원화 금액을 직접 입력하세요.</p>' : ''}${m.dateFound ? '' : '<p class="neg small">날짜를 못 읽어 오늘로 넣었습니다.</p>'}
+        <div class="two"><label><span>날짜</span><input type="date" class="s-date" value="${m.date}" required></label>
+          <label><span>금액 (원)</span><input class="s-amt" inputmode="decimal" value="${foreign ? '' : m.amount.toLocaleString('ko-KR')}"></label></div>
+        <div class="two"><label><span>종류</span><select class="s-kind"><option value="expense" ${m.kind === 'expense' ? 'selected' : ''}>지출</option><option value="income" ${m.kind === 'income' ? 'selected' : ''}>수입·환불</option></select></label>
+          <label><span>카드·계좌</span><select class="s-acc">${accs.map(a => `<option value="${a.id}" ${acc && a.id === acc.id ? 'selected' : ''}>${esc(a.name)}${isCheck(a) ? ' (체크)' : ''}</option>`).join('')}</select></label></div>
+        <div class="two"><label><span>거래처</span><input class="s-payee" list="smsPayees" value="${esc(prev ? prev.payee || '' : '')}" placeholder="예: 식비_외식"></label>
+          <label><span>분류</span><select class="s-cat">${catOpts(prev ? prev.categoryId : '')}</select></label></div>
+        <label><span>메모</span><input class="s-memo" value="${esc(m.merchant)}"></label></div>`;
+    };
+    openModal(`<form id="smsForm" class="form" autocomplete="off"><div class="modal-h"><h2>결제 문자 붙여넣기</h2><button type="button" class="x" data-action="close">✕</button></div>
+      <textarea name="text" rows="5" placeholder="카드·은행 결제 문자를 여기에 붙여넣으세요.&#10;여러 통을 한꺼번에 넣어도 됩니다." autofocus></textarea>
+      <div class="row gap wrap"><button type="button" class="btn sm" id="smsPaste">📋 클립보드에서 붙여넣기</button><small class="muted" id="smsInfo">문자 내용은 이 기기 안에서만 읽습니다. 어디로도 보내지 않습니다.</small></div>
+      <datalist id="smsPayees">${payees.map(([p]) => `<option value="${esc(p)}">`).join('')}</datalist>
+      <div id="smsItems"></div>
+      <div class="modal-f"><button class="btn primary" id="smsSave" disabled>기록</button></div></form>`,
+      card => {
+        const f = $('#smsForm', card), box = $('#smsItems', card), info = $('#smsInfo', card), save = $('#smsSave', card);
+        const count = () => { const n = $$('.s-on', box).filter(c => c.checked).length; save.disabled = !n; save.textContent = n ? `${n}건 기록` : '기록'; };
+        const read = () => {
+          const text = f.text.value;
+          msgs = Sms.parse(text);
+          box.innerHTML = msgs.map(itemHtml).join('');
+          const total = Sms.split(text).length;
+          info.textContent = !text.trim() ? '문자 내용은 이 기기 안에서만 읽습니다. 어디로도 보내지 않습니다.'
+            : msgs.length ? `${msgs.length}건을 읽었습니다.${total > msgs.length ? ` (결제 문자가 아닌 ${total - msgs.length}통은 건너뜀)` : ''} 내용을 확인하고 필요하면 고치세요.`
+            : '결제 문자를 찾지 못했습니다. 금액이 들어 있는 문자인지 확인하세요.';
+          count();
+        };
+        let timer; f.text.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(read, 250); });
+        box.addEventListener('change', count);
+        $('#smsPaste', card).onclick = async () => {
+          try { const t = await navigator.clipboard.readText(); if (!t.trim()) { toast('클립보드가 비어 있습니다'); return; } f.text.value = t; read(); }
+          catch (e) { toast('클립보드를 읽지 못했습니다. 입력 칸을 길게 눌러 붙여넣으세요', 3500); f.text.focus(); }
+        };
+        f.onsubmit = e => {
+          e.preventDefault(); clearTimeout(timer);
+          const recs = [];
+          for (const el of $$('.sms-item', box)) {
+            if (!$('.s-on', el).checked) continue;
+            const m = msgs[+el.dataset.i], amt = Math.abs(parseNum($('.s-amt', el).value)), date = $('.s-date', el).value;
+            if (!amt || !date) { alert(`"${m.merchant || '문자'}"의 ${amt ? '날짜' : '금액'}를 입력하세요`); $(amt ? '.s-date' : '.s-amt', el).focus(); return; }
+            recs.push({ m, sel: $('.s-acc', el).value, rec: { date, amount: round2(($('.s-kind', el).value === 'income' ? 1 : -1) * amt), payee: $('.s-payee', el).value.trim(), categoryId: $('.s-cat', el).value || null, memo: $('.s-memo', el).value.trim(), merchant: m.merchant, cleared: false, splits: null, transferAccountId: null, transfer: false } });
+          }
+          if (!recs.length) return;
+          recs.forEach(({ m, sel, rec }) => {
+            Object.assign(rec, resolveCard(sel));
+            saveTxn(rec, null, true);
+            // 이 문자의 카드사·끝자리를 고른 카드에 기억시켜 다음부터 자동으로 고른다
+            const a = S.get('accounts', sel);
+            if (m.key && a && Sms.matchAccount(m, accs) !== a) S.upsert('accounts', { id: a.id, smsMatch: [a.smsMatch, m.key].filter(Boolean).join(', ') }, { silent: true });
+          });
+          try { localStorage.setItem('gagyebu.lastAccount', recs[recs.length - 1].sel); } catch (err) {}
+          S.save(); closeModal(); rerender(); toast(`${recs.length}건 기록했습니다`);
+        };
+      });
+  }
+
   function deleteAccount(id) {
     const n = S.live('txns').filter(t => t.accountId === id).length;
     if (!confirm(n ? `이 계좌의 거래 ${n}건도 함께 삭제됩니다. 계속할까요?\n(보관하려면 ‘해지’를 체크하세요)` : '계좌를 삭제할까요?')) return;
@@ -827,6 +941,8 @@
     editTxn: el => editTxn(el.dataset.id),
     deleteTxn: el => deleteTxn(el.dataset.id),
     editAccount: el => editAccount(el.dataset.id),
+    addCard: () => editAccount(null, { type: 'card', cardKind: 'credit' }),
+    smsImport: () => smsImport(),
     deleteAccount: el => deleteAccount(el.dataset.id),
     openAccount: el => { ui.regMonth = 'all'; ui.regSearch = ''; ui.regLimit = 200; location.hash = '#/register/' + el.dataset.id; },
     editCategory: el => editCategory(el.dataset.id),
