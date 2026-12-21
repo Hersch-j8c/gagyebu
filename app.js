@@ -1,7 +1,7 @@
 /* 우리집 가계부 — 화면과 동작 */
 (function () {
   'use strict';
-  const APP_VERSION = '1.3.0'; // scripts/bump-version.js 로 변경
+  const APP_VERSION = '1.4.0'; // scripts/bump-version.js 로 변경
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const uid = StoreUtil.uid;
@@ -596,7 +596,8 @@
     const payees = [...payeeStats().entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 400);
     const splits = t.splits && t.splits.length ? t.splits : null;
     return `<form id="txnForm" class="form" autocomplete="off">
-      <div class="modal-h"><h2>${opts.title || (t.id ? '거래 수정' : '거래 입력')}</h2><span class="row gap">${!t.id && !opts.title ? '<button type="button" class="btn sm ghost" data-action="smsImport">💬 문자로 입력</button>' : ''}<button type="button" class="x" data-action="close">✕</button></span></div>
+      <div class="modal-h"><h2>${opts.title || (t.id ? '거래 수정' : '거래 입력')}</h2><span class="row gap">${!t.id && !opts.title ? '<button type="button" class="btn sm ghost" id="voiceBtn" title="누르고 있는 동안 말하기">🎤 말하기</button><button type="button" class="btn sm ghost" data-action="smsImport" title="결제 문자 붙여넣기">💬 문자</button>' : ''}<button type="button" class="x" data-action="close">✕</button></span></div>
+      ${!t.id && !opts.title ? `<div id="voiceBox" class="voice hidden"><div class="row gap"><input id="voiceText" aria-label="말한 내용" placeholder="예: 어제 스타벅스 신한카드로 만 이천 원"><button type="button" class="btn sm" id="voiceApply">채우기</button></div><small class="muted" id="voiceMsg" role="status"></small></div>` : ''}
       <div class="seg full" id="kindSeg">${[['expense', '지출'], ['income', '수입'], ['transfer', '이체']].map(([k, l]) => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
       <input type="hidden" name="kind" value="${kind}">
       <label class="amount-field"><span>금액</span><input name="amount" inputmode="decimal" required value="${t.amount ? Math.abs(t.amount).toLocaleString('ko-KR') : ''}" placeholder="0" autofocus><em>원</em></label>
@@ -649,6 +650,7 @@
       if (st.accountId && !opts_hasAccount) f.accountId.value = st.accountId;
     });
     const opts_hasAccount = !!t.accountId;
+    mountVoice(card, f, setKind, updSum);
     card.addEventListener('click', e => {
       const a = e.target.closest('[data-action]'); if (!a) return;
       if (a.dataset.action === 'addSplit') { a.parentElement.insertAdjacentHTML('beforebegin', splitRow({})); fmtInput($$('.sp-amt', card).pop()); }
@@ -679,6 +681,60 @@
       } else rec.categoryId = f.categoryId.value || null;
       onSubmit(rec, e.submitter && e.submitter.name === 'again');
     };
+  }
+
+  // 말로 입력: 마이크 버튼을 누르고 있는 동안 듣고, 들은 문장으로 거래 입력 칸을 채운다(저장은 사용자가 확인 후).
+  // 브라우저가 음성 인식을 지원하지 않으면 입력 칸을 열어 키보드 받아쓰기로 쓰게 한다.
+  function mountVoice(card, f, setKind, updSum) {
+    const vb = $('#voiceBtn', card); if (!vb) return;
+    const box = $('#voiceBox', card), vt = $('#voiceText', card), vm = $('#voiceMsg', card);
+    const apply = () => {
+      const text = vt.value.trim(); if (!text) return;
+      const accs = accounts();
+      const v = Voice.parse(text, { accounts: accs.map(a => a.name), payees: [...payeeStats().entries()].sort((a, b) => b[1].n - a[1].n).map(([p]) => p) });
+      if (!v.amount && !v.payee && !v.memo && !v.account && !v.date) { vm.textContent = '알아듣지 못했습니다. 금액을 넣어 다시 말해 보세요. 예: "점심 팔천 원"'; return; }
+      const got = [];
+      if (v.kindFound || f.kind.value === 'transfer') setKind(v.kind);
+      if (v.amount) { f.amount.value = v.amount.toLocaleString('ko-KR'); updSum(); got.push((v.kind === 'income' ? '수입 ' : '') + money(v.amount)); }
+      if (v.date) { f.date.value = v.date; got.push(dayLabel(v.date)); }
+      const a = v.account && accs.find(x => x.name === v.account);
+      if (a) { f.accountId.value = a.id; got.push(a.name); }
+      // 거래처를 못 찾았으면, 같은 메모(가맹점)를 지난번에 어떻게 기록했는지 본다
+      let payee = v.payee, catId = payee ? (payeeStats().get(payee) || {}).categoryId : null;
+      if (!payee && v.memo) {
+        const prev = StoreUtil.sortTxns(S.live('txns').filter(x => x.payee && (x.merchant === v.memo || x.memo === v.memo)), S.data.txns, true)[0];
+        if (prev) { payee = prev.payee; catId = prev.categoryId; }
+      }
+      if (payee) { f.payee.value = payee; got.push(payee); if (catId && S.get('categories', catId)) f.categoryId.value = catId; }
+      if (v.memo) { f.memo.value = v.memo; got.push('메모 ' + v.memo); }
+      vm.textContent = '채웠습니다: ' + got.join(' · ') + (v.amount ? '' : ' (금액은 못 들었습니다)');
+    };
+    $('#voiceApply', card).onclick = apply;
+    vt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      vb.onclick = () => { box.classList.remove('hidden'); vm.textContent = '이 브라우저는 앱에서 바로 듣지 못합니다. 아래 칸을 누르고 키보드의 마이크(받아쓰기)로 말한 뒤 "채우기"를 누르세요.'; vt.focus(); };
+      return;
+    }
+    const ERR = { 'not-allowed': '마이크 사용이 허용되지 않았습니다. 브라우저의 마이크 권한을 확인하세요.', 'service-not-allowed': '이 기기에서 음성 인식을 쓸 수 없습니다. 키보드의 마이크(받아쓰기)를 써 보세요.', 'no-speech': '말소리를 듣지 못했습니다. 다시 눌러 말하세요.', 'network': '음성 인식에는 인터넷 연결이 필요합니다.', 'audio-capture': '마이크를 찾지 못했습니다.' };
+    let rec = null, listening = false, downAt = 0, failed = false;
+    const stop = () => { try { rec && rec.stop(); } catch (e) {} };
+    const start = () => {
+      rec = new SR(); rec.lang = 'ko-KR'; rec.interimResults = true; rec.continuous = false;
+      failed = false;
+      rec.onresult = ev => { let s = ''; for (let i = 0; i < ev.results.length; i++) s += ev.results[i][0].transcript; vt.value = s.trim(); };
+      rec.onerror = ev => { if (ev.error === 'aborted') return; failed = true; vm.textContent = ERR[ev.error] || '음성 인식 오류: ' + ev.error; };
+      rec.onend = () => { listening = false; vb.classList.remove('on'); vb.textContent = '🎤 말하기'; if (!failed) { if (vt.value.trim()) apply(); else vm.textContent = ERR['no-speech']; } };
+      box.classList.remove('hidden'); vt.value = ''; vm.textContent = '듣는 중… 말이 끝나면 손을 떼세요. (음성은 브라우저의 음성 인식 서비스로 글자로 바뀝니다)';
+      try { rec.start(); listening = true; vb.classList.add('on'); vb.textContent = '🎙 듣는 중'; }
+      catch (e) { vm.textContent = '음성 인식을 시작하지 못했습니다. 잠시 뒤 다시 눌러 보세요.'; }
+    };
+    // 누르고 있다가 떼면 끝. 짧게 톡 누르면 말이 끝날 때까지 듣고, 다시 누르면 멈춘다
+    vb.addEventListener('pointerdown', e => { e.preventDefault(); if (listening) { stop(); return; } downAt = Date.now(); start(); });
+    const up = () => { if (listening && Date.now() - downAt > 600) stop(); };
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => vb.addEventListener(ev, up));
+    vb.addEventListener('click', e => { if (e.detail === 0) { if (listening) stop(); else start(); } }); // 키보드(Enter·Space)로 누른 경우
+    vb.addEventListener('contextmenu', e => e.preventDefault());
   }
 
   // 거래 저장 (이체는 상대편 거래도 함께 관리)
@@ -787,7 +843,9 @@
     };
     openModal(`<form id="smsForm" class="form" autocomplete="off"><div class="modal-h"><h2>결제 문자 붙여넣기</h2><button type="button" class="x" data-action="close">✕</button></div>
       <textarea name="text" rows="5" placeholder="카드·은행 결제 문자를 여기에 붙여넣으세요.&#10;여러 통을 한꺼번에 넣어도 됩니다." autofocus></textarea>
-      <div class="row gap wrap"><button type="button" class="btn sm" id="smsPaste">📋 클립보드에서 붙여넣기</button><small class="muted" id="smsInfo">문자 내용은 이 기기 안에서만 읽습니다. 어디로도 보내지 않습니다.</small></div>
+      <div class="row gap wrap"><button type="button" class="btn sm" id="smsPaste">📋 클립보드에서 붙여넣기</button>
+        ${Ocr.supported() ? '<label class="btn sm" id="smsPhotoBtn">📷 사진에서 읽기<input type="file" id="smsPhoto" accept="image/*" multiple hidden></label>' : ''}</div>
+      <small class="muted" id="smsInfo" role="status">문자와 사진은 이 기기 안에서만 읽습니다. 어디로도 보내지 않습니다.</small>
       <datalist id="smsPayees">${payees.map(([p]) => `<option value="${esc(p)}">`).join('')}</datalist>
       <div id="smsItems"></div>
       <div class="modal-f"><button class="btn primary" id="smsSave" disabled>기록</button></div></form>`,
@@ -799,7 +857,7 @@
           msgs = Sms.parse(text);
           box.innerHTML = msgs.map(itemHtml).join('');
           const total = Sms.split(text).length;
-          info.textContent = !text.trim() ? '문자 내용은 이 기기 안에서만 읽습니다. 어디로도 보내지 않습니다.'
+          info.textContent = !text.trim() ? '문자와 사진은 이 기기 안에서만 읽습니다. 어디로도 보내지 않습니다.'
             : msgs.length ? `${msgs.length}건을 읽었습니다.${total > msgs.length ? ` (결제 문자가 아닌 ${total - msgs.length}통은 건너뜀)` : ''} 내용을 확인하고 필요하면 고치세요.`
             : '결제 문자를 찾지 못했습니다. 금액이 들어 있는 문자인지 확인하세요.';
           count();
@@ -809,6 +867,22 @@
         $('#smsPaste', card).onclick = async () => {
           try { const t = await navigator.clipboard.readText(); if (!t.trim()) { toast('클립보드가 비어 있습니다'); return; } f.text.value = t; read(); }
           catch (e) { toast('클립보드를 읽지 못했습니다. 입력 칸을 길게 눌러 붙여넣으세요', 3500); f.text.focus(); }
+        };
+        // 사진에서 읽기: 아이폰에서는 "사진 보관함 / 사진 찍기 / 파일 선택"이 뜬다. 읽은 글자를 위 칸에 넣고 문자처럼 해석한다
+        const ph = $('#smsPhoto', card);
+        if (ph) ph.onchange = async () => {
+          const files = [...ph.files]; ph.value = '';
+          if (!files.length) return;
+          const btn = $('#smsPhotoBtn', card); btn.classList.add('disabled'); ph.disabled = true;
+          try {
+            const text = Sms.cleanOcr(await Ocr.read(files, (label, p) => { info.textContent = `${label}… ${Math.round(p * 100)}% (처음에는 인식기를 내려받느라 더 걸립니다)`; }));
+            if (!text) { info.textContent = '사진에서 글자를 찾지 못했습니다. 글자가 크고 또렷하게 나온 사진으로 다시 해 보세요.'; return; }
+            f.text.value = (f.text.value.trim() ? f.text.value.trim() + '\n\n' : '') + text;
+            read();
+            info.textContent = msgs.length ? `사진에서 ${msgs.length}건을 읽었습니다. 사진 인식은 글자가 틀릴 수 있으니 금액과 날짜를 꼭 확인하세요.`
+              : '사진에서 결제 내용을 찾지 못했습니다. 읽은 글자는 위 칸에 있으니 틀린 곳을 고쳐 보세요.';
+          } catch (err) { info.textContent = '사진을 읽지 못했습니다: ' + (err && err.message ? err.message : err); }
+          finally { btn.classList.remove('disabled'); ph.disabled = false; }
         };
         f.onsubmit = e => {
           e.preventDefault(); clearTimeout(timer);

@@ -19,6 +19,7 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
    - 실제 SplashMoney 파일 위치: `C:\Users\mdhuh\Documents\SplashData\SplashMoney` (QIF는 그 안의 `export\`)
    - 테스트는 `tests/`의 **가짜 데이터**로만 한다. 실제 파일로 확인할 일이 생기면 로컬에서만 읽고, 결과 숫자 요약만 보고한다.
 2. **빌드 도구를 쓰지 않는다.** 순수 HTML·CSS·JS 파일을 그대로 Pages에 올리는 구조다. npm 패키지, 번들러, 외부 CDN을 넣지 않는다. 오프라인에서 동작해야 하기 때문이다.
+   - 예외(사용자가 승인함, 2026-12-21): 사진 글자 인식용 Tesseract.js를 `vendor/tesseract/`에 **파일째로** 넣었다. npm 의존성이나 CDN이 아니라 저장소에 든 파일을 그대로 쓴다. 다른 외부 라이브러리를 더 넣으려면 먼저 사용자에게 묻는다.
 3. **예전 버전과 데이터가 섞여도 깨지지 않게 한다.** PC와 휴대폰이 잠시 서로 다른 버전을 쓸 수 있다.
    - 레코드에 필드를 **추가**하는 것은 괜찮다. 병합할 때 `Object.assign`으로 모르는 필드도 보존된다.
    - 필드의 의미를 바꾸거나 이름을 바꾸지 않는다.
@@ -28,7 +29,7 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
 
 | 파일 | 역할 |
 |---|---|
-| `index.html` | 껍데기. 스크립트 순서: `store.js` → `lock.js` → `qif.js` → `sms.js` → `crypt.js` → `sync.js` → `app.js` |
+| `index.html` | 껍데기. 스크립트 순서: `store.js` → `lock.js` → `qif.js` → `sms.js` → `voice.js` → `ocr.js` → `crypt.js` → `sync.js` → `app.js` |
 | `app.js` | 화면 전체. 해시 라우터(`#/home`, `#/accounts`, `#/register/<계좌id>`, `#/reports`, `#/budget`, `#/schedules`, `#/settings`), `data-action` 클릭 위임, 모달 |
 | `store.js` | IndexedDB 저장, `upsert`/`remove`(삭제 표시), `merge`(레코드 단위 병합) |
 | `sync.js` | 드롭박스 OAuth(PKCE, 서버 없음), `/ledger.json` 다운로드 → 병합 → 업로드(`rev` 충돌 시 재시도), 월별 `/backup/` |
@@ -36,8 +37,11 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
 | `crypt.js` | 드롭박스 파일 암호화(선택 기능). 암호 문구 → PBKDF2 → AES-256-GCM. 암호화 파일은 첫 줄이 `GAGYEBU-ENC-1`이라 JSON으로 읽히지 않는다. 그래서 암호화를 모르는 예전 버전은 오류로 멈추고 평문으로 덮어쓰지 않는다. **이 형식을 JSON으로 바꾸지 않는다.** 키는 기기의 IndexedDB(`encKey`)에만 둔다 |
 | `qif.js` | QIF 파싱, 가져오기 계획(`buildImport`), 이체 짝맞춤 |
 | `sms.js` | 카드·은행 결제 문자 인식(`Sms.parse`)과 계좌 고르기(`Sms.matchAccount`). 회사별 틀을 외우지 않고 금액·날짜·가맹점 등을 각각 찾아낸다. 새 문자 형식이 안 읽히면 `tests/sms.test.js`에 **지어낸** 비슷한 문자를 추가하고 고친다(실제 문자를 그대로 넣지 않는다) |
+| `voice.js` | 말로 입력한 문장 해석(`Voice.parse`): 한글 숫자 금액, 날짜 낱말, 계좌·거래처 이름 찾기. 음성 → 글자는 브라우저의 `SpeechRecognition`(app.js의 `mountVoice`)이 하고, 없으면 키보드 받아쓰기를 쓴다 |
+| `ocr.js` | 사진에서 글자 읽기(`Ocr.read`). `vendor/tesseract/`의 인식기를 처음 쓸 때만 불러온다. 사진을 흑백으로 바꾸고 어두운 화면은 뒤집은 뒤 인식한다. 읽은 글자는 `Sms.cleanOcr`로 다듬어 `Sms.parse`에 넘긴다 |
+| `vendor/tesseract/` | Tesseract.js 7.0.0(npm 공식 배포 파일 그대로, Apache-2.0)와 한글·영문 인식 자료(`lang/`, `4.0.0_best_int`). **고치지 않는다.** 파일을 바꾸면 `sw.js`의 `VENDOR` 캐시 이름 숫자를 올린다 |
 | `styles.css` | 760px 이하는 모바일 레이아웃(하단 탭, 아래에서 올라오는 모달). 다크 모드 지원 |
-| `sw.js` | 서비스 워커. 네트워크 우선, 실패 시 캐시 |
+| `sw.js` | 서비스 워커. 네트워크 우선, 실패 시 캐시. `vendor/`만 캐시 우선(별도 캐시 `VENDOR`, 버전이 올라가도 유지) |
 | `tests/` | Node 테스트(가짜 데이터). `npm test` |
 | `scripts/bump-version.js` | 버전 올리기 |
 

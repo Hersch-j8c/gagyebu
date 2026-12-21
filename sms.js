@@ -144,5 +144,29 @@
     return best;
   }
 
-  global.Sms = { parse, split, matchAccount };
+  // 사진에서 읽은 글자(OCR)의 흔한 실수를 바로잡는다: "12.300 윈" → "12,300원", "12 / 21" → "12/21"
+  function cleanOcr(text) {
+    let t = String(text || '').replace(/\r\n?/g, '\n')
+      .replace(/\[\s*(Web|국외|국제|해외)\s*발신\s*\]/gi, '[$1발신]')
+      .replace(/^[\[\(\{|]?[^\n가-힣]{0,6}발\s?신\s?[\]\)\}|]?[ \t]*$/gm, m => (/^\[(Web|국외|국제|해외)발신\]$/.test(m.trim()) ? m.trim() : '[Web발신]'))
+      .replace(/(^|[\s\[(])[<«(|]?[Kk<]\s?[B8]\s?(?=국민)/gm, '$1KB')
+      .replace(/(\d)\s?[윈웬]/g, '$1원')
+      .replace(/(\d{1,3}(?:\s?[.,]\s?\d{3})+)(\s?원)/g, (_, n) => n.replace(/\s/g, '').replace(/\./g, ',') + '원')
+      .replace(/(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/g, '$1/$2')
+      .replace(/(\d{1,2})\s*:\s*(\d{2})(?!\d)/g, '$1:$2')
+      .replace(/\(\s*(\d{4})\s*\)/g, '($1)')
+      .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    // 사진 인식은 한 통 안에도 빈 줄을 끼워 넣는다. 빈 줄 때문에 한 통이 둘로 쪼개지지 않게 한다
+    if (/\[(?:Web|국외|국제|해외)발신\]/.test(t)) return t.replace(/\n{2,}/g, '\n'); // 머리말이 있으면 머리말로 나눈다
+    const out = [];
+    for (const part of t.split(/\n{2,}/)) {
+      // 혼자서는 결제 문자가 못 되는 조각, 또는 앞 조각이 아직 날짜가 없는 경우는 앞 조각에 붙인다
+      const prev = out.length ? parse(out[out.length - 1]) : null;
+      if (out.length && (!parse(part).length || (prev.length && !prev[0].dateFound && !/승인|입금|출금|결제|사용/.test(part)))) out[out.length - 1] += '\n' + part;
+      else out.push(part);
+    }
+    return out.join('\n\n');
+  }
+
+  global.Sms = { parse, split, matchAccount, cleanOcr };
 })(typeof window !== 'undefined' ? window : globalThis);

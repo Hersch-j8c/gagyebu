@@ -137,4 +137,38 @@ test('인식한 열쇠를 그대로 기억시키면 다음에 같은 카드로 �
   assert.strictEqual(Sms.matchAccount(one('[Web발신]\nKB국민카드1*3*승인\n홍*동\n9,000원 일시불\n12/21 10:00\n다이소'), [acc]), acc);
 });
 
+console.log('사진에서 읽은 글자');
+
+test('사진 인식의 흔한 실수를 바로잡은 뒤 읽음', () => {
+  const raw = '[ Web 발신 ]\r\n신한카드( 1234 )승인 홍*동\r\n12.300 윈 일시불\r\n12 / 20 14 : 05 가짜커피점\r\n누적 345,600원';
+  const clean = Sms.cleanOcr(raw);
+  assert.ok(clean.includes('[Web발신]') && clean.includes('12,300원') && clean.includes('12/20 14:05') && clean.includes('(1234)'), clean);
+  const m = Sms.parse(clean, new Date(2026, 11, 21));
+  assert.strictEqual(m.length, 1);
+  assert.strictEqual(m[0].amount, 12300);
+  assert.strictEqual(m[0].date, '2026-12-20');
+  assert.strictEqual(m[0].merchant, '가짜커피점');
+  assert.strictEqual(m[0].issuer, '신한');
+});
+
+test('머리말을 잘못 읽고 빈 줄이 끼어도 한 통으로 읽음', () => {
+  const now = new Date(2026, 11, 21);
+  const a = Sms.parse(Sms.cleanOcr('[//66발신]\n\n신한카드(1234)승인 홍*동\n12,300원 일시불\n\n12/20 14:05 가짜커피점\n누적 345,600원'), now);
+  assert.strictEqual(a.length, 1);
+  assert.strictEqual(a[0].date, '2026-12-20'); assert.strictEqual(a[0].merchant, '가짜커피점'); assert.strictEqual(a[0].amount, 12300);
+  // 머리말이 아예 없는 경우(말풍선만 찍힌 사진)
+  const b = Sms.parse(Sms.cleanOcr('신한카드(1234)승인 홍*동\n12,300원 일시불\n\n12/20 14:05 가짜커피점\n누적 345,600원\n\n신한카드(1234)승인 홍*동\n4,500원 일시불\n12/21 09:10 가짜빵집'), now);
+  assert.strictEqual(b.length, 2);
+  assert.deepStrictEqual(b.map(m => [m.date, m.amount, m.merchant]), [['2026-12-20', 12300, '가짜커피점'], ['2026-12-21', 4500, '가짜빵집']]);
+  // 머리말이 있는 두 통
+  const c = Sms.parse(Sms.cleanOcr('[Web 발신]\n신한카드(1234)승인 홍*동\n\n12,300원 일시불\n12/20 14:05 가짜커피점\n\n[Web발신]\n신한카드(1234)승인 홍*동\n4,500원 일시불\n\n12/21 09:10 가짜빵집'), now);
+  assert.deepStrictEqual(c.map(m => [m.date, m.amount, m.merchant]), [['2026-12-20', 12300, '가짜커피점'], ['2026-12-21', 4500, '가짜빵집']]);
+});
+
+test('멀쩡한 문자는 그대로 둠', () => {
+  const t = '[Web발신]\n신한카드(1234)승인 홍*동\n12,300원 일시불\n12/20 14:05 가짜커피점\n누적 345,600원';
+  assert.strictEqual(Sms.cleanOcr(t), t);
+  assert.strictEqual(Sms.cleanOcr(''), '');
+});
+
 console.log(`\n${pass}개 통과${process.exitCode ? ' · 실패 있음' : ''}`);

@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.png binary
+*.gz binary
+# 외부에서 가져온 파일은 줄바꿈을 건드리지 않는다
+vendor/** -text
