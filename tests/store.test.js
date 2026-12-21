@@ -57,4 +57,42 @@ test('같은 날짜는 입력 순서대로, 최신순 보기에서는 나중 거
   assert.strictEqual(all[0].id, 'a'); // 원본은 건드리지 않음
 });
 
+test('한 달 주기: 시작일 1이면 달력의 달', () => {
+  const { periodOf, periodRange } = globalThis.StoreUtil;
+  assert.strictEqual(periodOf('2026-12-21', 1), '2026-12');
+  assert.deepStrictEqual(periodRange('2026-12', 1), ['2026-12-01', '2026-12-31']);
+  assert.deepStrictEqual(periodRange('2028-02', 1), ['2028-02-01', '2028-02-29']);
+  assert.strictEqual(periodOf('2026-12-21'), '2026-12'); // 시작일이 없어도
+  assert.strictEqual(periodOf('2026-12-21', 99), periodOf('2026-12-21', 28)); // 28일까지만
+});
+
+test('한 달 주기: 월급일 25일 → 11/25~12/24가 12월', () => {
+  const { periodOf, periodRange } = globalThis.StoreUtil;
+  assert.strictEqual(periodOf('2026-11-24', 25), '2026-11');
+  assert.strictEqual(periodOf('2026-11-25', 25), '2026-12');
+  assert.strictEqual(periodOf('2026-12-24', 25), '2026-12');
+  assert.strictEqual(periodOf('2026-12-25', 25), '2027-01'); // 해가 바뀜
+  assert.deepStrictEqual(periodRange('2026-12', 25), ['2026-11-25', '2026-12-24']);
+  assert.deepStrictEqual(periodRange('2027-01', 25), ['2026-12-25', '2027-01-24']);
+});
+
+test('한 달 주기: 시작일 10일 → 12/10~1/9가 12월', () => {
+  const { periodOf, periodRange } = globalThis.StoreUtil;
+  assert.strictEqual(periodOf('2026-12-09', 10), '2026-11');
+  assert.strictEqual(periodOf('2026-12-10', 10), '2026-12');
+  assert.strictEqual(periodOf('2027-01-09', 10), '2026-12');
+  assert.deepStrictEqual(periodRange('2026-12', 10), ['2026-12-10', '2027-01-09']);
+});
+
+test('한 달 주기: 모든 날이 정확히 한 주기에 들어감', () => {
+  const { periodOf, periodRange } = globalThis.StoreUtil;
+  for (const sd of [1, 2, 10, 15, 16, 25, 28]) {
+    for (let d = new Date(2026, 0, 1); d < new Date(2028, 2, 1); d.setDate(d.getDate() + 1)) {
+      const ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      const [from, to] = periodRange(periodOf(ds, sd), sd);
+      assert.ok(from <= ds && ds <= to, sd + ' ' + ds + ' ' + from + '~' + to);
+    }
+  }
+});
+
 console.log(`\n${pass}개 통과${process.exitCode ? ' · 실패 있음' : ''}`);

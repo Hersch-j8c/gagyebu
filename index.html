@@ -11,6 +11,17 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="styles.css">
+<script>
+/* 저장해 둔 화면 모드·강조색·글씨 크기를 첫 그림 전에 적용한다(깜빡임 방지). 값은 이 기기에만 저장된다 */
+(function () {
+  try {
+    var o = JSON.parse(localStorage.getItem('gagyebu.look') || '{}'), r = document.documentElement;
+    if (o.theme === 'light' || o.theme === 'dark') r.setAttribute('data-theme', o.theme);
+    if (o.accent) r.setAttribute('data-accent', o.accent);
+    if (o.font === 'large' || o.font === 'xlarge') r.setAttribute('data-font', o.font);
+  } catch (e) {}
+})();
+</script>
 </head>
 <body>
 <div id="app">
@@ -21,7 +32,7 @@
     <a href="#/register" data-nav="register"><span class="ico">📒</span><span>거래</span></a>
     <a href="#/reports" data-nav="reports"><span class="ico">📊</span><span>통계</span></a>
     <a href="#/budget" data-nav="budget"><span class="ico">🎯</span><span>예산</span></a>
-    <a href="#/schedules" data-nav="schedules"><span class="ico">🔁</span><span>정기거래</span></a>
+    <a href="#/schedules" data-nav="schedules"><span class="ico">🔁</span><span>고정비</span></a>
     <a href="#/settings" data-nav="settings"><span class="ico">⚙️</span><span>설정</span></a>
     <div class="sync-box" id="syncBox"></div>
   </nav>

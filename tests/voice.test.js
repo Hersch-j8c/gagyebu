@@ -163,6 +163,106 @@ test('금액을 먼저 말한 경우', () => {
   assert.deepStrictEqual(brief(many('5000원 커피')), [['커피', 5000]]);
 });
 
+console.log('외화');
+
+const FX = { USD: 1400, JPY: 9.5, EUR: 1500, CNY: 195 };
+const fxc = Object.assign({}, ctx, { fx: FX });
+
+test('기호·통화 이름·한글 단위를 환율로 바꿈', () => {
+  assert.deepStrictEqual(brief(many('커피 $12.50', fxc)), [['커피 USD 12.5', 17500]]);
+  assert.deepStrictEqual(brief(many('세븐일레븐 700엔', fxc)), [['세븐일레븐 JPY 700', 6650]]);
+  assert.deepStrictEqual(brief(many('마라탕 35위안', fxc)), [['마라탕 CNY 35', 6825]]);
+  assert.deepStrictEqual(brief(many('커피 4.5유로', fxc)), [['커피 EUR 4.5', 6750]]);
+  assert.deepStrictEqual(brief(many('택시 5달러', fxc)), [['택시 USD 5', 7000]]);
+  assert.deepStrictEqual(brief(many('호텔 USD 120', fxc)), [['호텔 USD 120', 168000]]);
+  assert.deepStrictEqual(brief(many('라멘 천 엔', fxc)), [['라멘 JPY 1000', 9500]]);
+  const a = many('커피 $12.50', fxc)[0];
+  assert.deepStrictEqual(a.fx, { currency: 'USD', amount: 12.5, rate: 1400 });
+  assert.strictEqual(a.note, 'USD 12.5 × 1,400');
+});
+
+test('원화와 섞여도, 수량과 함께도', () => {
+  assert.deepStrictEqual(brief(many('라멘 900엔 커피 4500원', fxc)), [['라멘 JPY 900', 8550], ['커피', 4500]]);
+  assert.deepStrictEqual(brief(many('맥주 5달러 두 잔', fxc)), [['맥주 USD 5', 14000]]);
+});
+
+test('환율이 없으면 금액 0으로 두고 통화를 알려 줌', () => {
+  const a = many('커피 $12.50')[0];
+  assert.strictEqual(a.amount, 0); assert.strictEqual(a.fx.currency, 'USD'); assert.strictEqual(a.fx.rate, 0);
+});
+
+test('낱말 속 글자에 속지 않음', () => {
+  assert.deepStrictEqual(brief(many('백엔드 책 3만원', fxc)), [['백엔드 책', 30000]]);
+  assert.deepStrictEqual(brief(many('이유로 만원', fxc)).length, 1);
+});
+
+console.log('질문');
+
+const q = t => Voice.parseQuery(t);
+
+test('질문이면 기간과 찾을 말을 돌려줌', () => {
+  assert.deepStrictEqual(q('지난달 스타벅스 얼마 썼지'), { period: { type: 'month', offset: -1, label: '지난달' }, term: '스타벅스', kind: 'expense' });
+  assert.deepStrictEqual(q('이번 주 식비 외식 얼마'), { period: { type: 'week', offset: 0, label: '이번 주' }, term: '식비 외식', kind: 'expense' });
+  assert.deepStrictEqual(q('올해 주유 합계'), { period: { type: 'year', offset: 0, label: '올해' }, term: '주유', kind: 'expense' });
+  assert.deepStrictEqual(q('스타벅스에서 얼마나 썼어?').term, '스타벅스');
+  assert.deepStrictEqual(q('스타벅스 얼마 썼지').period, { type: 'month', offset: 0, label: '이번 달' }); // 기간을 안 말하면 이번 달
+  assert.deepStrictEqual(q('이번 달 얼마 썼지').term, ''); // 찾을 말이 없으면 전체
+  assert.deepStrictEqual(q('11월 커피 몇 번').period, { type: 'monthNum', year: null, month: 11, label: '11월' });
+  assert.deepStrictEqual(q('2025년 3월 마트 얼마').period, { type: 'monthNum', year: 2025, month: 3, label: '2025년 3월' });
+  assert.deepStrictEqual(q('2025년 병원 얼마').period, { type: 'yearNum', year: 2025, label: '2025년' });
+  assert.strictEqual(q('어제 얼마 썼지').period.type, 'day');
+  assert.strictEqual(q('지난달 수입 얼마').kind, 'income');
+});
+
+test('질문이 아니면 null', () => {
+  assert.strictEqual(q('커피 4500원'), null);
+  assert.strictEqual(q('어제 스타벅스 만 이천 원'), null);
+  assert.strictEqual(q(''), null);
+});
+
+test('분류 추천: 낱말로 기본 분류를 짐작', () => {
+  const g = Voice.guessCategory;
+  assert.strictEqual(g('점심 김밥'), '식비');
+  assert.strictEqual(g('스타벅스 라떼'), '카페/간식');
+  assert.strictEqual(g('택시'), '교통');
+  assert.strictEqual(g('주유소 주유'), '자동차/주유');
+  assert.strictEqual(g('넷플릭스'), '구독/디지털');
+  assert.strictEqual(g('건강검진'), '의료/건강');   // 긴 낱말이 이긴다
+  assert.strictEqual(g('친구 축의금'), '경조사/선물');
+  assert.strictEqual(g('알 수 없는 말'), '');
+  assert.strictEqual(g('월급', 'income'), '수입');
+  assert.strictEqual(g('아무거나', 'income'), '수입');
+  assert.strictEqual(g('월급'), '');               // 지출일 때는 수입 분류를 고르지 않는다
+  assert.strictEqual(g(''), '');
+});
+
+test('기본 분류: 6묶음 20종, 이름이 겹치지 않는다', () => {
+  assert.strictEqual(Voice.CATS.length, 6);
+  const names = Voice.CATS.flatMap(([, l]) => l.map(c => c[0]));
+  assert.strictEqual(names.length, 20);
+  assert.strictEqual(new Set(names).size, 20);
+});
+
+test('고정비 말: 매달 ○일', () => {
+  const f = Voice.parseFixed;
+  assert.deepStrictEqual(f('매달 25일 넷플릭스 17000원'), { day: 25, text: '넷플릭스 17000원' });
+  assert.deepStrictEqual(f('월세 50만원 매월 말일'), { day: 31, text: '월세 50만원' });
+  assert.deepStrictEqual(f('매달 5일에 통신비 55000원'), { day: 5, text: '통신비 55000원' });
+  assert.deepStrictEqual(f('매달 관리비 12만원'), { day: 0, text: '관리비 12만원' });
+  assert.strictEqual(f('넷플릭스 17000원'), null);
+  assert.strictEqual(f('매달 40일 이상한 말'), null);
+});
+
+test('월 예산 말', () => {
+  const b = Voice.parseBudget;
+  assert.strictEqual(b('월 예산 80만원'), 800000);
+  assert.strictEqual(b('한 달 예산은 1,200,000원'), 1200000);
+  assert.strictEqual(b('이번 달 예산 백만 원으로'), 1000000);
+  assert.strictEqual(b('월 예산 얼마 남았지'), null);
+  assert.strictEqual(b('예산 회의 커피 4500원'), null);
+  assert.strictEqual(b('월 예산'), null);
+});
+
 test('빈 입력', () => {
   check('', { amount: 0, memo: '', payee: '', account: '' });
 });

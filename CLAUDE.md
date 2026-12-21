@@ -37,11 +37,12 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
 | `crypt.js` | 드롭박스 파일 암호화(선택 기능). 암호 문구 → PBKDF2 → AES-256-GCM. 암호화 파일은 첫 줄이 `GAGYEBU-ENC-1`이라 JSON으로 읽히지 않는다. 그래서 암호화를 모르는 예전 버전은 오류로 멈추고 평문으로 덮어쓰지 않는다. **이 형식을 JSON으로 바꾸지 않는다.** 키는 기기의 IndexedDB(`encKey`)에만 둔다 |
 | `qif.js` | QIF 파싱, 가져오기 계획(`buildImport`), 이체 짝맞춤 |
 | `sms.js` | 카드·은행 결제 문자 인식(`Sms.parse`)과 계좌 고르기(`Sms.matchAccount`). 회사별 틀을 외우지 않고 금액·날짜·가맹점 등을 각각 찾아낸다. 새 문자 형식이 안 읽히면 `tests/sms.test.js`에 **지어낸** 비슷한 문자를 추가하고 고친다(실제 문자를 그대로 넣지 않는다) |
-| `voice.js` | 말로 입력한 문장 해석(`Voice.parse`): 한글 숫자 금액, 날짜 낱말, 계좌·거래처 이름 찾기. `Voice.parseMany`는 한 줄의 여러 건을 금액마다 끊고 수량·할인·나눠 내기를 계산한다(홈의 빠른 입력, app.js의 `quickCard`·`afterRender.home`). 음성 → 글자는 브라우저의 `SpeechRecognition`(app.js의 `attachMic`)이 하고, 없으면 키보드 받아쓰기를 쓴다 |
+| `voice.js` | 말로 입력한 문장 해석(`Voice.parse`): 한글 숫자 금액, 날짜 낱말, 계좌·거래처 이름 찾기. `Voice.parseQuery`는 질문("지난달 외식 얼마 썼지")에서 기간과 찾을 말을 뽑는다(답은 app.js의 `answerQuery`). `Voice.parseMany`는 한 줄의 여러 건을 금액마다 끊고 수량·할인·나눠 내기·외화 환산을 계산한다(홈의 빠른 입력, app.js의 `quickCard`·`afterRender.home`). 음성 → 글자는 브라우저의 `SpeechRecognition`(app.js의 `attachMic`)이 하고, 없으면 키보드 받아쓰기를 쓴다 |
 | `ocr.js` | 사진에서 글자 읽기(`Ocr.read`). `vendor/tesseract/`의 인식기를 처음 쓸 때만 불러온다. 사진을 흑백으로 바꾸고 어두운 화면은 뒤집은 뒤 인식한다. 읽은 글자는 `Sms.cleanOcr`로 다듬어 `Sms.parse`에 넘긴다 |
 | `vendor/tesseract/` | Tesseract.js 7.0.0(npm 공식 배포 파일 그대로, Apache-2.0)와 한글·영문 인식 자료(`lang/`, `4.0.0_best_int`). **고치지 않는다.** 파일을 바꾸면 `sw.js`의 `VENDOR` 캐시 이름 숫자를 올린다 |
-| `styles.css` | 760px 이하는 모바일 레이아웃(하단 탭, 아래에서 올라오는 모달). 다크 모드 지원 |
+| `styles.css` | 760px 이하는 모바일 레이아웃(하단 탭, 아래에서 올라오는 모달). 화면 설정은 `<html>`의 `data-theme`(light·dark, 없으면 기기 설정), `data-accent`, `data-font`로 바꾼다. 값은 `localStorage`의 `gagyebu.look`(기기별)이고 `index.html` 머리의 짧은 스크립트가 첫 그림 전에 적용한다. 글씨 크기는 `body`의 `zoom: var(--z)`로 키우므로, `vh`를 쓸 때는 `calc(100vh / var(--z))`로 쓴다 |
 | `sw.js` | 서비스 워커. 네트워크 우선, 실패 시 캐시. `vendor/`만 캐시 우선(별도 캐시 `VENDOR`, 버전이 올라가도 유지) |
+| `manifest.webmanifest` | PWA 설정. `share_target`(안드로이드 공유로 받기)은 **POST**로 `share` 주소에 보내고, `sw.js`의 `takeShare`가 가로채 캐시 `gagyebu-share`에 잠깐 넣은 뒤 `#/share`로 돌려보낸다. app.js의 `takeShared`가 꺼내 문자 창을 연다. **GET으로 바꾸지 않는다**(문자 내용이 주소에 실려 서버로 나간다) |
 | `tests/` | Node 테스트(가짜 데이터). `npm test` |
 | `scripts/bump-version.js` | 버전 올리기 |
 
@@ -52,10 +53,14 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
 - `accounts`: `name`, `type`(checking·savings·cash·card·invest·loan·other), `openingBalance`, `currency`, `closed`, `order`, `note`, `cardKind`('credit' 또는 'check', 카드만), `linkedAccountId`(체크카드의 연결 통장), `smsMatch`(문자 인식 열쇠, 예: "신한 1234")
   - 체크카드는 `type: 'card'` + `cardKind: 'check'`다. **`type`에 새 값을 만들지 않는다**(예전 버전의 계좌 목록에서 사라진다).
   - 체크카드로 쓴 거래는 `accountId`가 연결 통장이고 `cardId`가 그 카드다. 체크카드 자체에는 거래도 잔액도 없다.
-- `categories`: `name`, `parentId`(대분류는 null)
+- `categories`: `name`, `parentId`(대분류는 null), `order`(고르기 창 순서, 없으면 이름순), `group`(true = 묶음 제목일 뿐 고르는 항목이 아님)
+  - 기본 분류(6묶음 20종)의 이름과 추천 낱말은 voice.js의 `Voice.CATS`에 있다. app.js의 `addPresetCats`가 정해진 id(`preset-g0`, `preset-c0-1` …)로 넣는다(두 기기에서 눌러도 겹치지 않게). 분류 추천은 `Voice.guessCategory` → app.js의 `guessPayee`
 - `txns`: `accountId`, `date`('YYYY-MM-DD'), `amount`(+ 입금, − 출금), `payee`, `categoryId`, `memo`, `cleared`, `splits`([{categoryId, amount, memo}]), `transferAccountId`, `transferTxnId`(상대편 거래), `transfer`(true = 상대 계좌 미상 이체), `scheduleId`, `cardId`(체크카드로 쓴 거래), `merchant`(문자에서 읽은 가맹점. 같은 가맹점의 거래처·분류 추천에 쓴다)
 - `budgets`: `kind`('category' 또는 'payee'), `key`(분류 id 또는 거래처 이름), `amount`(월 예산)
-- `schedules`: `template`(거래 틀), `freq`, `interval`, `nextDate`, `endDate`, `autoPost`, `paused`
+  - 동기화해야 하는 앱 설정도 여기에 `kind: 'setting'`으로 둔다(새 컬렉션을 만들지 않기 위해서다. 예전 버전은 `kind`로 걸러서 무시한다). 지금 있는 것: `monthStart`(한 달 시작일 1~28), `monthBudget`(전체 월 예산, 0이면 없음), `fxUSD`·`fxJPY`·`fxEUR`·`fxCNY`(외화 1단위당 원), `fxDate`(환율 받은 때, ms). app.js의 `getSetting`·`setSetting`으로 읽고 쓴다.
+  - 환율은 사용자가 [환율 새로 받기]를 누를 때만 `open.er-api.com`에서 받는다(앱이 스스로 외부에 접속하는 유일한 곳이다. 드롭박스 제외). 자동으로 받게 바꾸지 않는다.
+  - "한 달"은 달력의 달이 아니라 주기다. 날짜를 달로 묶을 때 `t.date.startsWith(ym)`을 쓰지 말고 `StoreUtil.periodOf`·`periodRange`(app.js의 `monthTxns`, `periodRange(ym)`, `thisMonth()`)를 쓴다.
+- `schedules`: `template`(거래 틀), `freq`, `interval`, `nextDate`, `endDate`, `autoPost`, `paused`, `day`(매달 며칠, 31 = 말일. 고정비 간단 입력이 넣는다. 다음 예정일은 `addPeriod`가 아니라 app.js의 `nextOf`로 구한다)
 - `holdings`: `accountId`, `name`, `ticker`, `qty`, `price`, `cost`, `priceDate`
 
 계좌 잔액은 `openingBalance + 거래 금액 합계(+ 투자계좌는 보유 종목 평가액)`이다. 통계와 예산에서 이체(`transferAccountId` 또는 `transfer`)는 제외한다.

@@ -128,5 +128,30 @@
   }
 
   global.Store = Store;
-  global.StoreUtil = { uid, merge, emptyData, normalize, sortTxns, COLLECTIONS, idbGet, idbSet };
+  // ---------- 한 달 주기 (월급일 기준) ----------
+  // startDay가 1이면 달력의 한 달. 25면 25일부터 다음 달 24일까지가 한 주기다.
+  // 주기 이름('YYYY-MM')은 날이 더 많이 들어 있는 달을 따른다: 시작일이 15일 이하면 시작한 달, 16일 이상이면 끝나는 달.
+  //   예) 시작일 25: 11/25~12/24 = 12월.  시작일 10: 12/10~1/9 = 12월.
+  const p2 = n => String(n).padStart(2, '0');
+  const ymAdd = (y, m, k) => { const d = new Date(y, m - 1 + k, 1); return [d.getFullYear(), d.getMonth() + 1]; };
+  const clampDay = sd => Math.min(28, Math.max(1, Math.floor(+sd) || 1));
+  function periodOf(date, startDay) {
+    const sd = clampDay(startDay);
+    const y = +date.slice(0, 4), m = +date.slice(5, 7), d = +date.slice(8, 10);
+    if (sd === 1) return date.slice(0, 7);
+    let [py, pm] = d >= sd ? [y, m] : ymAdd(y, m, -1); // 주기가 시작한 달
+    if (sd > 15) [py, pm] = ymAdd(py, pm, 1);
+    return py + '-' + p2(pm);
+  }
+  // 주기의 첫날과 마지막 날 ['YYYY-MM-DD', 'YYYY-MM-DD']
+  function periodRange(ym, startDay) {
+    const sd = clampDay(startDay);
+    let [y, m] = ym.split('-').map(Number);
+    if (sd === 1) return [ym + '-01', ym + '-' + p2(new Date(y, m, 0).getDate())];
+    if (sd > 15) [y, m] = ymAdd(y, m, -1);
+    const [ey, em] = ymAdd(y, m, 1);
+    return [y + '-' + p2(m) + '-' + p2(sd), ey + '-' + p2(em) + '-' + p2(sd - 1)];
+  }
+
+  global.StoreUtil = { uid, merge, emptyData, normalize, sortTxns, periodOf, periodRange, COLLECTIONS, idbGet, idbSet };
 })(typeof window !== 'undefined' ? window : globalThis);
