@@ -156,6 +156,17 @@ input:focus, select:focus { outline: 2px solid #8fb4e6; outline-offset: -1px; bo
 .toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); background: #1d2430; color: #fff; padding: 10px 18px; border-radius: 22px; font-size: 14px; z-index: 60; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 .mobile-only { display: none; }
 
+/* 빠른 입력(홈) */
+.quick form { display: flex; flex-direction: column; gap: 8px; }
+.quick #quickText { flex: 1; min-width: 0; }
+.quick .list { margin: 0; }
+.quick-acc { justify-content: flex-end; align-items: center; margin-top: 6px; }
+.quick-acc select { max-width: 60%; }
+.quick-note { color: var(--pos); }
+.quick-undo { align-items: center; }
+#quickMic { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; white-space: nowrap; }
+#quickMic.on { background: var(--neg); border-color: var(--neg); color: #fff; }
+@media (max-width: 760px) { .quick .row { flex-wrap: wrap; } .quick #quickText { flex-basis: 100%; } .quick #quickSave { flex: 1; } }
 /* 말로 입력 */
 .voice { background: var(--bg); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
 .voice input { flex: 1; min-width: 0; }

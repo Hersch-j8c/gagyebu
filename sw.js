@@ -1,5 +1,5 @@
 /* 오프라인 실행용 서비스 워커: 앱 파일은 캐시, 드롭박스 통신은 항상 네트워크 */
-const CACHE = 'gagyebu-v1.4.0';
+const CACHE = 'gagyebu-v1.5.0';
 // 글자 인식기(vendor/, 약 8MB)는 버전이 올라가도 다시 받지 않게 따로 보관한다. 인식기 파일을 바꾸면 이 이름의 숫자를 올린다
 const VENDOR = 'gagyebu-vendor-1';
 const FILES = ['./', 'index.html', 'styles.css', 'store.js', 'lock.js', 'qif.js', 'sms.js', 'voice.js', 'ocr.js', 'crypt.js', 'sync.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];

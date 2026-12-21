@@ -37,7 +37,7 @@ SplashMoney 4.0을 대체하려고 만든 개인 가계부 웹앱(PWA)이다. PC
 | `crypt.js` | 드롭박스 파일 암호화(선택 기능). 암호 문구 → PBKDF2 → AES-256-GCM. 암호화 파일은 첫 줄이 `GAGYEBU-ENC-1`이라 JSON으로 읽히지 않는다. 그래서 암호화를 모르는 예전 버전은 오류로 멈추고 평문으로 덮어쓰지 않는다. **이 형식을 JSON으로 바꾸지 않는다.** 키는 기기의 IndexedDB(`encKey`)에만 둔다 |
 | `qif.js` | QIF 파싱, 가져오기 계획(`buildImport`), 이체 짝맞춤 |
 | `sms.js` | 카드·은행 결제 문자 인식(`Sms.parse`)과 계좌 고르기(`Sms.matchAccount`). 회사별 틀을 외우지 않고 금액·날짜·가맹점 등을 각각 찾아낸다. 새 문자 형식이 안 읽히면 `tests/sms.test.js`에 **지어낸** 비슷한 문자를 추가하고 고친다(실제 문자를 그대로 넣지 않는다) |
-| `voice.js` | 말로 입력한 문장 해석(`Voice.parse`): 한글 숫자 금액, 날짜 낱말, 계좌·거래처 이름 찾기. 음성 → 글자는 브라우저의 `SpeechRecognition`(app.js의 `mountVoice`)이 하고, 없으면 키보드 받아쓰기를 쓴다 |
+| `voice.js` | 말로 입력한 문장 해석(`Voice.parse`): 한글 숫자 금액, 날짜 낱말, 계좌·거래처 이름 찾기. `Voice.parseMany`는 한 줄의 여러 건을 금액마다 끊고 수량·할인·나눠 내기를 계산한다(홈의 빠른 입력, app.js의 `quickCard`·`afterRender.home`). 음성 → 글자는 브라우저의 `SpeechRecognition`(app.js의 `attachMic`)이 하고, 없으면 키보드 받아쓰기를 쓴다 |
 | `ocr.js` | 사진에서 글자 읽기(`Ocr.read`). `vendor/tesseract/`의 인식기를 처음 쓸 때만 불러온다. 사진을 흑백으로 바꾸고 어두운 화면은 뒤집은 뒤 인식한다. 읽은 글자는 `Sms.cleanOcr`로 다듬어 `Sms.parse`에 넘긴다 |
 | `vendor/tesseract/` | Tesseract.js 7.0.0(npm 공식 배포 파일 그대로, Apache-2.0)와 한글·영문 인식 자료(`lang/`, `4.0.0_best_int`). **고치지 않는다.** 파일을 바꾸면 `sw.js`의 `VENDOR` 캐시 이름 숫자를 올린다 |
 | `styles.css` | 760px 이하는 모바일 레이아웃(하단 탭, 아래에서 올라오는 모달). 다크 모드 지원 |

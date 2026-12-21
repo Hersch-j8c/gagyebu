@@ -1,7 +1,7 @@
 /* 우리집 가계부 — 화면과 동작 */
 (function () {
   'use strict';
-  const APP_VERSION = '1.4.0'; // scripts/bump-version.js 로 변경
+  const APP_VERSION = '1.5.0'; // scripts/bump-version.js 로 변경
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const uid = StoreUtil.uid;
@@ -170,6 +170,7 @@
     <header class="page-h"><h1>홈</h1><div class="row gap"><span class="muted">${ymLabel(ym)}</span>${empty ? '' : '<button class="btn sm" data-action="smsImport">💬 문자 붙여넣기</button>'}</div></header>
     ${empty ? `<div class="card hero-empty"><h2>시작하기</h2><p>SplashMoney에서 내보낸 QIF 파일을 가져오거나, 계좌를 직접 추가하세요.</p>
       <div class="row gap"><a class="btn primary" href="#/settings">QIF 가져오기</a><button class="btn" data-action="editAccount">계좌 추가</button></div></div>` : ''}
+    ${empty ? '' : quickCard()}
     <section class="kpis">
       <div class="kpi"><span>순자산</span><b class="${amtClass(assets + debts)}">${money(assets + debts)}</b><small>자산 ${money(assets)} · 부채 ${money(debts)}</small></div>
       <div class="kpi"><span>이번 달 수입</span><b class="pos">${money(ie.inc)}</b></div>
@@ -183,6 +184,59 @@
       </section>
     </div>`;
   }
+
+  // 빠른 입력: 한 줄에 여러 건을 적거나 말하면 바로 기록한다
+  function quickCard() {
+    const undo = (ui.quickUndo || []).filter(id => S.get('txns', id) && !S.get('txns', id).deleted);
+    const last = localStorage.getItem('gagyebu.lastAccount');
+    return `<section class="card quick"><form id="quickForm" autocomplete="off">
+      <div class="row gap"><input id="quickText" aria-label="빠른 입력" placeholder="예: 점심 김밥 6500원 커피 4500원" enterkeyhint="done">
+        <button type="button" class="btn sm ghost" id="quickMic" title="누르고 있는 동안 말하기">🎤 말하기</button><button class="btn primary sm" id="quickSave" disabled>기록</button></div>
+      <div id="quickPrev" class="hidden"><ul class="list" id="quickItems"></ul>
+        <label class="row gap quick-acc"><span class="muted">계좌·카드</span><select id="quickAcc">${accounts().map(a => `<option value="${a.id}" ${a.id === last ? 'selected' : ''}>${esc(a.name)}${isCheck(a) ? ' (체크)' : ''}</option>`).join('')}</select></label></div>
+      <small class="muted" id="quickMsg" role="status">한 줄에 여러 건을 적거나 말해도 됩니다. Enter를 누르면 바로 기록합니다.</small>
+      ${undo.length ? `<div class="row gap quick-undo"><small class="muted">방금 ${undo.length}건을 기록했습니다.</small><button type="button" class="linkbtn" data-action="quickUndo">되돌리기</button></div>` : ''}
+    </form></section>`;
+  }
+  afterRender.home = () => {
+    const f = $('#quickForm'); if (!f) return;
+    const inp = $('#quickText'), prev = $('#quickPrev'), list = $('#quickItems'), acc = $('#quickAcc'), msg = $('#quickMsg'), save = $('#quickSave');
+    const HELP = msg.textContent;
+    let items = [], accTouched = false;
+    acc.onchange = () => { accTouched = true; };
+    const read = () => {
+      const accs = accounts();
+      items = Voice.parseMany(inp.value, { accounts: accs.map(a => a.name), payees: [...payeeStats().entries()].sort((a, b) => b[1].n - a[1].n).map(([p]) => p) })
+        .filter(i => i.amount > 0).map(i => Object.assign(i, guessPayee(i)));
+      const named = items.length && items[0].account && accs.find(a => a.name === items[0].account);
+      if (named && !accTouched) acc.value = named.id;
+      prev.classList.toggle('hidden', !items.length); save.disabled = !items.length;
+      list.innerHTML = items.map(i => `<li><div class="t-main"><b>${esc(i.payee || i.memo || '(내용 없음)')}</b><small>${dayLabel(i.date || today())}${i.payee && i.memo ? ' · ' + esc(i.memo) : ''}${i.catId ? ' · ' + esc(catPath(i.catId)) : ''}${i.note ? ' · <span class="quick-note">' + esc(i.note) + '</span>' : ''}</small></div>
+        <div class="right"><span class="${i.kind === 'income' ? 'pos' : 'neg'}">${money(i.kind === 'income' ? i.amount : -i.amount)}</span></div></li>`).join('');
+      msg.textContent = items.length ? `${items.length}건 · 합계 ${money(items.reduce((s, i) => s + (i.kind === 'income' ? i.amount : -i.amount), 0))} — Enter 또는 [기록]을 누르면 저장합니다.` : inp.value.trim() ? '금액을 찾지 못했습니다. 예: "커피 4500원"' : HELP;
+    };
+    inp.oninput = read;
+    f.onsubmit = e => {
+      e.preventDefault(); read();
+      if (!items.length) return;
+      const ids = [];
+      items.forEach(i => {
+        const rec = Object.assign({ id: uid(), date: i.date || today(), amount: round2(i.kind === 'income' ? i.amount : -i.amount), payee: i.payee, memo: i.memo, cleared: false, categoryId: i.catId, splits: null, transferAccountId: null, transfer: false }, resolveCard(acc.value));
+        saveTxn(rec, null, true); ids.push(rec.id);
+      });
+      S.save();
+      try { localStorage.setItem('gagyebu.lastAccount', acc.value); } catch (err) {}
+      ui.quickUndo = ids;
+      toast(`${ids.length}건을 기록했습니다`);
+      rerender();
+      if (window.matchMedia('(min-width: 761px)').matches) $('#quickText').focus();
+    };
+    attachMic($('#quickMic'), {
+      label: '🎤 말하기', open: () => {}, focus: () => inp.focus(),
+      text: v => { inp.value = v; read(); }, msg: v => { msg.textContent = v; },
+      done: () => { read(); if (!inp.value.trim()) msg.textContent = MIC_ERR['no-speech']; }, // 말로 넣은 것은 확인 후 [기록]
+    });
+  };
 
   function txnList(list, showBal, balMap) {
     if (!list.length) return '<p class="muted">거래가 없습니다.</p>';
@@ -683,6 +737,16 @@
     };
   }
 
+  // 거래처를 못 찾았으면, 같은 메모(가맹점)를 지난번에 어떻게 기록했는지 본다
+  function guessPayee(v) {
+    let payee = v.payee, catId = payee ? (payeeStats().get(payee) || {}).categoryId : null;
+    if (!payee && v.memo) {
+      const prev = StoreUtil.sortTxns(S.live('txns').filter(x => x.payee && (x.merchant === v.memo || x.memo === v.memo)), S.data.txns, true)[0];
+      if (prev) { payee = prev.payee; catId = prev.categoryId; }
+    }
+    return { payee: payee || '', catId: catId && S.get('categories', catId) ? catId : null };
+  }
+
   // 말로 입력: 마이크 버튼을 누르고 있는 동안 듣고, 들은 문장으로 거래 입력 칸을 채운다(저장은 사용자가 확인 후).
   // 브라우저가 음성 인식을 지원하지 않으면 입력 칸을 열어 키보드 받아쓰기로 쓰게 한다.
   function mountVoice(card, f, setKind, updSum) {
@@ -699,35 +763,42 @@
       if (v.date) { f.date.value = v.date; got.push(dayLabel(v.date)); }
       const a = v.account && accs.find(x => x.name === v.account);
       if (a) { f.accountId.value = a.id; got.push(a.name); }
-      // 거래처를 못 찾았으면, 같은 메모(가맹점)를 지난번에 어떻게 기록했는지 본다
-      let payee = v.payee, catId = payee ? (payeeStats().get(payee) || {}).categoryId : null;
-      if (!payee && v.memo) {
-        const prev = StoreUtil.sortTxns(S.live('txns').filter(x => x.payee && (x.merchant === v.memo || x.memo === v.memo)), S.data.txns, true)[0];
-        if (prev) { payee = prev.payee; catId = prev.categoryId; }
-      }
-      if (payee) { f.payee.value = payee; got.push(payee); if (catId && S.get('categories', catId)) f.categoryId.value = catId; }
+      const { payee, catId } = guessPayee(v);
+      if (payee) { f.payee.value = payee; got.push(payee); if (catId) f.categoryId.value = catId; }
       if (v.memo) { f.memo.value = v.memo; got.push('메모 ' + v.memo); }
       vm.textContent = '채웠습니다: ' + got.join(' · ') + (v.amount ? '' : ' (금액은 못 들었습니다)');
     };
     $('#voiceApply', card).onclick = apply;
     vt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+    attachMic(vb, {
+      label: '🎤 말하기',
+      open: () => box.classList.remove('hidden'),
+      focus: () => vt.focus(),
+      text: v => { vt.value = v; },
+      msg: v => { vm.textContent = v; },
+      done: () => { if (vt.value.trim()) apply(); else vm.textContent = MIC_ERR['no-speech']; },
+    });
+  }
+
+  // 마이크 버튼: 누르고 있는 동안 듣는다. o = { label, open(), focus(), text(글자), msg(안내), done() }
+  const MIC_ERR = { 'not-allowed': '마이크 사용이 허용되지 않았습니다. 브라우저의 마이크 권한을 확인하세요.', 'service-not-allowed': '이 기기에서 음성 인식을 쓸 수 없습니다. 키보드의 마이크(받아쓰기)를 써 보세요.', 'no-speech': '말소리를 듣지 못했습니다. 다시 눌러 말하세요.', 'network': '음성 인식에는 인터넷 연결이 필요합니다.', 'audio-capture': '마이크를 찾지 못했습니다.' };
+  function attachMic(vb, o) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      vb.onclick = () => { box.classList.remove('hidden'); vm.textContent = '이 브라우저는 앱에서 바로 듣지 못합니다. 아래 칸을 누르고 키보드의 마이크(받아쓰기)로 말한 뒤 "채우기"를 누르세요.'; vt.focus(); };
+      vb.onclick = () => { o.open(); o.msg('이 브라우저는 앱에서 바로 듣지 못합니다. 입력 칸을 누르고 키보드의 마이크(받아쓰기)로 말한 뒤 Enter를 누르세요.'); o.focus(); };
       return;
     }
-    const ERR = { 'not-allowed': '마이크 사용이 허용되지 않았습니다. 브라우저의 마이크 권한을 확인하세요.', 'service-not-allowed': '이 기기에서 음성 인식을 쓸 수 없습니다. 키보드의 마이크(받아쓰기)를 써 보세요.', 'no-speech': '말소리를 듣지 못했습니다. 다시 눌러 말하세요.', 'network': '음성 인식에는 인터넷 연결이 필요합니다.', 'audio-capture': '마이크를 찾지 못했습니다.' };
     let rec = null, listening = false, downAt = 0, failed = false;
     const stop = () => { try { rec && rec.stop(); } catch (e) {} };
     const start = () => {
       rec = new SR(); rec.lang = 'ko-KR'; rec.interimResults = true; rec.continuous = false;
       failed = false;
-      rec.onresult = ev => { let s = ''; for (let i = 0; i < ev.results.length; i++) s += ev.results[i][0].transcript; vt.value = s.trim(); };
-      rec.onerror = ev => { if (ev.error === 'aborted') return; failed = true; vm.textContent = ERR[ev.error] || '음성 인식 오류: ' + ev.error; };
-      rec.onend = () => { listening = false; vb.classList.remove('on'); vb.textContent = '🎤 말하기'; if (!failed) { if (vt.value.trim()) apply(); else vm.textContent = ERR['no-speech']; } };
-      box.classList.remove('hidden'); vt.value = ''; vm.textContent = '듣는 중… 말이 끝나면 손을 떼세요. (음성은 브라우저의 음성 인식 서비스로 글자로 바뀝니다)';
+      rec.onresult = ev => { let s = ''; for (let i = 0; i < ev.results.length; i++) s += ev.results[i][0].transcript; o.text(s.trim()); };
+      rec.onerror = ev => { if (ev.error === 'aborted') return; failed = true; o.msg(MIC_ERR[ev.error] || '음성 인식 오류: ' + ev.error); };
+      rec.onend = () => { listening = false; vb.classList.remove('on'); vb.textContent = o.label; if (!failed) o.done(); };
+      o.open(); o.text(''); o.msg('듣는 중… 말이 끝나면 손을 떼세요. (음성은 브라우저의 음성 인식 서비스로 글자로 바뀝니다)');
       try { rec.start(); listening = true; vb.classList.add('on'); vb.textContent = '🎙 듣는 중'; }
-      catch (e) { vm.textContent = '음성 인식을 시작하지 못했습니다. 잠시 뒤 다시 눌러 보세요.'; }
+      catch (e) { o.msg('음성 인식을 시작하지 못했습니다. 잠시 뒤 다시 눌러 보세요.'); }
     };
     // 누르고 있다가 떼면 끝. 짧게 톡 누르면 말이 끝날 때까지 듣고, 다시 누르면 멈춘다
     vb.addEventListener('pointerdown', e => { e.preventDefault(); if (listening) { stop(); return; } downAt = Date.now(); start(); });
@@ -766,6 +837,11 @@
       if (again) { editTxn(null, { accountId: rec.cardId || rec.accountId, date: rec.date }); rerender(); return; }
       closeModal(); rerender();
     }));
+  }
+  function quickUndo() {
+    const ids = (ui.quickUndo || []).filter(id => S.get('txns', id));
+    ids.forEach(id => S.remove('txns', id, { silent: true }));
+    ui.quickUndo = []; S.save(); rerender(); toast(`${ids.length}건을 되돌렸습니다`);
   }
   function deleteTxn(id) {
     const t = S.get('txns', id); if (!t) return;
@@ -1017,6 +1093,7 @@
     editAccount: el => editAccount(el.dataset.id),
     addCard: () => editAccount(null, { type: 'card', cardKind: 'credit' }),
     smsImport: () => smsImport(),
+    quickUndo: () => quickUndo(),
     deleteAccount: el => deleteAccount(el.dataset.id),
     openAccount: el => { ui.regMonth = 'all'; ui.regSearch = ''; ui.regLimit = 200; location.hash = '#/register/' + el.dataset.id; },
     editCategory: el => editCategory(el.dataset.id),

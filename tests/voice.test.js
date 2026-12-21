@@ -101,6 +101,68 @@ test('한 문장에 다 들어 있을 때', () => {
     { date: '2026-12-20', account: '신한카드', amount: 12300, payee: '식비_외식', memo: '스타벅스', kind: 'expense' });
 });
 
+console.log('한 줄에 여러 건');
+
+const many = (text, c) => Voice.parseMany(text, c || ctx);
+const brief = list => list.map(i => [i.memo || i.payee, i.amount]);
+
+test('금액마다 한 건으로 끊음', () => {
+  assert.deepStrictEqual(brief(many('커피 4500원 김밥 3000원')), [['커피', 4500], ['김밥', 3000]]);
+  const a = many('어제 타이어 15만원 곰탕 5천원');
+  assert.deepStrictEqual(brief(a), [['타이어', 150000], ['곰탕', 5000]]);
+  assert.ok(a.every(i => i.date === '2026-12-20'));
+  assert.deepStrictEqual(brief(many('점심 김밥 6500원')), [['점심 김밥', 6500]]);
+  assert.deepStrictEqual(brief(many('택시 12300 편의점 2,000')), [['택시', 12300], ['편의점', 2000]]);
+  assert.deepStrictEqual(brief(many('김밥천국 오천 원 이마트 만 이천 원')), [['김밥천국', 5000], ['이마트', 12000]]);
+  assert.deepStrictEqual(many('그냥 메모'), []);
+  assert.deepStrictEqual(many(''), []);
+});
+
+test('계좌는 한 번 말하면 모든 건에, 거래처는 건마다', () => {
+  const a = many('신한카드로 외식 만 오천 원 주유 5만 원');
+  assert.ok(a.every(i => i.account === '신한카드'));
+  assert.deepStrictEqual(a.map(i => [i.payee, i.memo, i.amount]), [['식비_외식', '', 15000], ['', '주유', 50000]]);
+});
+
+test('수량: 금액 뒤에 오면 곱함, 앞에 오면 그대로', () => {
+  const a = many('아메리카노 4,500원 두 잔');
+  assert.deepStrictEqual(brief(a), [['아메리카노', 9000]]); assert.strictEqual(a[0].note, '두잔');
+  assert.deepStrictEqual(brief(many('생수 800원 6개 라면 4000원')), [['생수', 4800], ['라면', 4000]]);
+  assert.deepStrictEqual(brief(many('아메리카노 두 잔 9000원')), [['아메리카노 두 잔', 9000]]);
+});
+
+test('할인', () => {
+  const a = many('치킨 2만원 10% 할인');
+  assert.deepStrictEqual(brief(a), [['치킨', 18000]]); assert.strictEqual(a[0].note, '10% 할인');
+  assert.deepStrictEqual(brief(many('치킨 2만원 2천원 할인 콜라 2000원')), [['치킨', 18000], ['콜라', 2000]]);
+});
+
+test('나눠 내기: 내 몫만', () => {
+  assert.deepStrictEqual(brief(many('민수랑 치킨 2만원 반반')), [['민수랑 치킨', 10000]]);
+  assert.deepStrictEqual(brief(many('치킨 반반 2만원')), [['치킨', 10000]]);
+  assert.deepStrictEqual(brief(many('회식 9만원 3명이서 나눠')), [['회식', 30000]]);
+  assert.deepStrictEqual(brief(many('회식 9만원 3분의 1')), [['회식', 30000]]);
+});
+
+test('할부는 전체 금액으로 적고 메모에 남김', () => {
+  assert.deepStrictEqual(brief(many('노트북 120만원 3개월 할부')), [['노트북 3개월 할부', 1200000]]);
+  assert.deepStrictEqual(brief(many('옷 5만원 일시불 양말 3000원')), [['옷', 50000], ['양말', 3000]]);
+});
+
+test('"포함" 금액은 따로 세지 않음', () => {
+  assert.deepStrictEqual(brief(many('배달비 3,000원 포함 23,000원')), [['배달비', 23000]]);
+});
+
+test('수입과 지출이 섞여도', () => {
+  const a = many('급여 정기 입금 300만 원 점심 8천 원');
+  assert.deepStrictEqual(a.map(i => [i.kind, i.amount]), [['income', 3000000], ['expense', 8000]]);
+  assert.strictEqual(a[0].payee, '급여_정기');
+});
+
+test('금액을 먼저 말한 경우', () => {
+  assert.deepStrictEqual(brief(many('5000원 커피')), [['커피', 5000]]);
+});
+
 test('빈 입력', () => {
   check('', { amount: 0, memo: '', payee: '', account: '' });
 });

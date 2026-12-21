@@ -94,16 +94,96 @@
     if (!s.trim()) return out;
     [out.date, s] = takeDate(s, now);
     [out.amount, s] = takeAmount(s);
-    if (/입금|수입|받았|받음|월급|급여|환불|들어왔|들어옴/.test(s)) { out.kind = 'income'; out.kindFound = true; }
-    else if (/지출|결제|썼|샀|냈|사용|출금/.test(s)) out.kindFound = true;
+    Object.assign(out, kindOf(s));
     [out.account, s] = pick(s, ctx.accounts);
     [out.payee, s] = pick(s, ctx.payees);
-    out.memo = s.split(' ')
+    out.memo = memoOf(s);
+    return out;
+  }
+  function kindOf(s) {
+    if (/입금|수입|받았|받음|월급|급여|환불|들어왔|들어옴/.test(s)) return { kind: 'income', kindFound: true };
+    return { kind: 'expense', kindFound: /지출|결제|썼|샀|냈|사용|출금/.test(s) };
+  }
+  function memoOf(s) {
+    return s.split(' ')
       .map(w => w.replace(/(에서|으로)$/, '').replace(/[.,!?]+$/, ''))
       .filter(w => w && !/^(입금|수입|지출|결제|사용|출금|환불|원|에|로|을|를|은|는|이|가|으로|에서|카드|통장)$/.test(w) && !/^(썼|샀|냈|했|먹었|받았|결제했|사용했|들어왔)[가-힣]*$/.test(w))
       .join(' ').trim();
-    return out;
   }
 
-  global.Voice = { parse, koNumber };
+  // ---------- 한 줄에 여러 건 ----------
+  // "어제 타이어 15만원 곰탕 5천원" → 2건. 금액이 나올 때마다 한 건으로 끊는다.
+  // 금액 바로 뒤의 말로 계산도 한다: "두 잔"(수량), "10% 할인", "반반"(나눠 내기), "3개월 할부"(메모에만 적음)
+  const COUNT = { 한: 1, 하나: 1, 두: 2, 둘: 2, 세: 3, 셋: 3, 네: 4, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
+  const CNT = '(\\d{1,3}|하나|다섯|여섯|일곱|여덟|아홉|한|두|둘|세|셋|네|넷|열)';
+  const UNIT = '(?:잔|개|병|장|그릇|인분|번|판|봉지|봉|캔|컵|매|권|마리|박스|상자|통|줄|켤레|벌|팩|회|곳|조각)';
+  const cnt = w => (w in COUNT ? COUNT[w] : parseInt(w, 10));
+  const MODS = [
+    [new RegExp('^' + CNT + '\\s?' + UNIT + '(?=\\s|$)'), (it, m) => { const n = cnt(m[1]); if (n > 1) { it.amount *= n; it.notes.push(m[0].replace(/\s/g, '')); } }],
+    [/^(\d{1,2})\s?(?:%|퍼센트|프로)\s?(?:할인|세일|디씨|DC)/i, (it, m) => { it.amount = Math.round(it.amount * (100 - m[1]) / 100); it.notes.push(m[1] + '% 할인'); }],
+    [/^(?:반반|반띵|반씩|더치페이|더치)/, it => { it.amount = Math.round(it.amount / 2); it.notes.push('반반'); }],
+    [new RegExp('^' + CNT + '\\s?(?:명|이서|명이서)\\s?(?:이서\\s?)?(?:나눠서?|나눔|엔빵|n빵|더치페이|더치)?', 'i'), (it, m) => { const n = cnt(m[1]); if (n > 1) { it.amount = Math.round(it.amount / n); it.notes.push(n + '명이 나눔'); } }],
+    [/^(\d{1,2})\s?분의\s?(?:1|일)/, (it, m) => { if (m[1] > 1) { it.amount = Math.round(it.amount / m[1]); it.notes.push(m[1] + '분의 1'); } }],
+    [/^(\d{1,2})\s?개월(?:\s?무이자)?(?:\s?할부)?/, (it, m) => { it.memoTail = m[1] + '개월 할부'; }],
+    [/^(?:일시불|씩|짜리|어치|이야|입니다|이에요|예요|요)(?=\s|$)/, () => {}],
+  ];
+  function parseMany(text, ctx) {
+    ctx = ctx || {};
+    const now = ctx.now || new Date();
+    let s = ' ' + String(text || '').replace(/[\n\r]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+    let date, account;
+    [date, s] = takeDate(s, now);
+    [account, s] = pick(s, ctx.accounts);
+    s = ' ' + s.replace(/\s+/g, ' ').trim() + ' ';
+    // 금액 찾기: "…원"으로 끝나는 수(한글 숫자 포함), 또는 "원" 없이 쓴 100 이상의 숫자
+    const re = new RegExp('((?:[' + N + ']+ ?)+)원|(\\d[\\d,]*(?:\\s?[억만천]\\s?[\\d,]*)*)(?![\\d,]|\\s?(?:%|퍼센트|프로|개월|명|분의|' + UNIT + '))', 'g');
+    const found = [];
+    let m;
+    while ((m = re.exec(s))) {
+      const v = koNumber(m[1] || m[2]);
+      if (v > 0 && (m[1] || v >= 100)) found.push({ at: m.index, end: m.index + m[0].length, v });
+    }
+    const items = [];
+    let pos = 0, carry = '';
+    for (const f of found) {
+      if (f.at < pos) continue;
+      const desc = carry + s.slice(pos, f.at);
+      let rest = s.slice(f.end), used = 0;
+      const lead = () => { const sp = rest.match(/^\s*/)[0].length; return rest.slice(sp); };
+      // "배달비 3,000원 포함 23,000원": 앞 금액은 뒤 금액에 들어 있다
+      if (/^포함/.test(lead())) { carry = desc + ' '; pos = f.end + rest.indexOf('포함') + 2; continue; }
+      // "치킨 2만원 2천원 할인": 앞 건에서 깎는다
+      if (/^(?:할인|깎|빼고)/.test(lead()) && items.length) {
+        const last = items[items.length - 1];
+        last.amount = Math.max(0, last.amount - f.v); last.notes.push(f.v.toLocaleString('ko-KR') + '원 할인');
+        const w = rest.match(/^\s*\S+/)[0].length; pos = f.end + w; carry = desc.trim() ? desc + ' ' : ''; continue;
+      }
+      const it = { amount: f.v, notes: [], memoTail: '', desc };
+      for (let again = true; again;) {
+        again = false;
+        const sp = rest.match(/^\s*/)[0].length, body = rest.slice(sp);
+        for (const [mre, fn] of MODS) {
+          const mm = body.match(mre);
+          if (mm && mm[0]) { fn(it, mm); rest = body.slice(mm[0].length); used += sp + mm[0].length; again = true; break; }
+        }
+      }
+      items.push(it); carry = ''; pos = f.end + used;
+    }
+    if (!items.length) return [];
+    const tail = carry + s.slice(pos);
+    const hasDesc = it => memoOf(it.desc) !== '';
+    // 금액 뒤에 남은 말: 설명이 없는 건이 있으면 거기에("5000원 커피"), 아니면 마지막 건에 붙인다
+    if (tail.trim()) { const t = items.find(it => !hasDesc(it)) || items[items.length - 1]; t.desc += ' ' + tail; }
+    return items.map(it => {
+      let d = ' ' + it.desc.replace(/\s+/g, ' ').trim() + ' ';
+      if (/(?:^|\s)(?:반반|반띵|더치페이|더치)(?=\s|$)/.test(d) && !it.notes.includes('반반')) { it.amount = Math.round(it.amount / 2); it.notes.push('반반'); d = d.replace(/(?:반반|반띵|더치페이|더치)/, ' '); }
+      const k = kindOf(d);
+      let payee;
+      [payee, d] = pick(d, ctx.payees);
+      const memo = [memoOf(d), it.memoTail].filter(Boolean).join(' ');
+      return { amount: it.amount, kind: k.kind, kindFound: k.kindFound, date, account, payee, memo, note: it.notes.join(' · ') };
+    });
+  }
+
+  global.Voice = { parse, parseMany, koNumber };
 })(typeof window !== 'undefined' ? window : globalThis);
